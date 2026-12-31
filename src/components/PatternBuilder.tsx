@@ -23,6 +23,9 @@ import {
 import { SetPatternStartDateModal } from './SetPatternStartDateModal';
 import { ShiftIcon } from '../utils/shiftIcons';
 import { triggerAutoSync } from '../services/syncService';
+import { useAppStore } from '../store/useAppStore';
+import { useModalKeyboard } from '../utils/backButton';
+import { hapticSelection } from '../utils/haptics';
 
 interface PatternBuilderProps {
   initialPattern?: ShiftPattern | null;
@@ -46,20 +49,20 @@ export const PatternBuilder = ({
   const [name, setName] = useState(initialPattern?.name || '');
   const [selectedDayIdx, setSelectedDayIdx] = useState<number | null>(null);
   const [isStartDateModalOpen, setIsStartDateModalOpen] = useState(false);
-  const [activeStartDate, setActiveStartDate] = useState<string | undefined>(undefined);
 
-  // Active pattern start date if editing
-  useLiveQuery(async () => {
-    if (initialPattern) {
-      const active = await db.activePatterns
-        .where('patternId')
-        .equals(initialPattern.id)
-        .first();
-      if (active?.startDate) {
-        setActiveStartDate(active.startDate);
-      }
-    }
-  }, [initialPattern]);
+  useModalKeyboard(selectedDayIdx !== null, () => setSelectedDayIdx(null));
+
+  // Active pattern start date if editing (pure reactive query, no side-effect setState)
+  const activeStartDateFromDb = useLiveQuery(async () => {
+    if (!initialPattern) return undefined;
+    const active = await db.activePatterns
+      .where('patternId')
+      .equals(initialPattern.id)
+      .first();
+    return active?.startDate;
+  }, [initialPattern?.id]);
+
+  const activeStartDate = activeStartDateFromDb || initialPattern?.startDate;
 
   // Initial shift sequence
   const [days, setDays] = useState<ShiftDay[]>(() => {
@@ -298,12 +301,12 @@ export const PatternBuilder = ({
   // Trigger Save and open Start Date dialog
   const handleInitiateSave = () => {
     if (!name.trim()) {
-      alert('Lütfen vardiya düzenine bir isim verin.');
+      useAppStore.getState().showGlobalToast('Lütfen vardiya düzenine bir isim verin.');
       return;
     }
 
     if (days.length === 0) {
-      alert('Lütfen düzen için en az 1 vardiya günü ekleyin.');
+      useAppStore.getState().showGlobalToast('Lütfen düzen için en az 1 vardiya günü ekleyin.');
       return;
     }
 
@@ -312,7 +315,7 @@ export const PatternBuilder = ({
   };
 
   // Save pattern to db
-  const savePatternToDb = async (): Promise<string> => {
+  const savePatternToDb = async (chosenStartDate?: string): Promise<string> => {
     const patternId = initialPattern?.id || crypto.randomUUID();
 
     const patternData: ShiftPattern = {
@@ -321,6 +324,7 @@ export const PatternBuilder = ({
       cycleLength: days.length,
       days,
       columns: customColumns ?? autoColumns,
+      startDate: chosenStartDate || activeStartDate,
       createdAt: initialPattern?.createdAt || new Date().toISOString(),
     };
 
@@ -335,14 +339,16 @@ export const PatternBuilder = ({
 
   // Save and apply to calendar with selected start date
   const handleApplyStartDate = async (chosenStartDate: string) => {
-    const patternId = await savePatternToDb();
+    const patternId = await savePatternToDb(chosenStartDate);
 
     // Set as active pattern with chosen start date
-    await db.activePatterns.clear();
-    await db.activePatterns.add({
-      id: crypto.randomUUID(),
-      patternId: patternId,
-      startDate: chosenStartDate,
+    await db.transaction('rw', db.activePatterns, async () => {
+      await db.activePatterns.clear();
+      await db.activePatterns.add({
+        id: crypto.randomUUID(),
+        patternId: patternId,
+        startDate: chosenStartDate,
+      });
     });
 
     triggerAutoSync();
@@ -579,7 +585,7 @@ export const PatternBuilder = ({
               </div>
 
               <div className="my-auto w-full px-0.5">
-                <div className="font-black text-xs sm:text-sm text-white truncate drop-shadow-2xs">
+                <div className="font-black text-xs sm:text-sm text-white truncate [text-shadow:0_1px_2px_rgba(0,0,0,0.28)]">
                   {st.name}
                 </div>
               </div>
@@ -670,7 +676,6 @@ export const PatternBuilder = ({
                   return (
                     <motion.div
                       key={day.id || `${day.shiftTypeId}-${idx}`}
-                      layout
                       initial={{ opacity: 0, scale: 0.85 }}
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0, scale: 0.85 }}
@@ -695,10 +700,18 @@ export const PatternBuilder = ({
                         }
                       }}
                       onDragEnd={() => setDraggedIdx(null)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedDayIdx(selectedDayIdx === idx ? null : idx);
+                        }
+                      }}
                       onClick={() =>
                         setSelectedDayIdx(selectedDayIdx === idx ? null : idx)
                       }
-                      className={`rounded-xl p-1 shadow-sm hover:shadow-md transition-all relative flex flex-col justify-between cursor-pointer select-none aspect-square min-h-[42px] sm:min-h-[50px] text-white ${
+                      className={`rounded-xl p-1 shadow-sm hover:shadow-md transition-colors relative flex flex-col justify-between cursor-pointer select-none aspect-square min-h-[42px] sm:min-h-[50px] text-white ${
                         draggedIdx === idx
                           ? 'opacity-40 scale-95 ring-2 ring-white/60'
                           : isSelected
@@ -725,7 +738,7 @@ export const PatternBuilder = ({
 
                       {/* Center: Shift Name */}
                       <div className="my-auto w-full text-center px-0.5">
-                        <div className="font-black text-[10px] sm:text-xs text-white truncate leading-tight drop-shadow-2xs">
+                        <div className="font-black text-[10px] sm:text-xs text-white truncate leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.28)]">
                           {day.name}
                         </div>
                       </div>
@@ -753,7 +766,7 @@ export const PatternBuilder = ({
           <>
             {/* Backdrop to close on tap outside */}
             <div
-              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-2xs animate-in fade-in duration-150"
+              className="fixed inset-0 z-40 bg-black/55 dark:bg-black/70 backdrop-blur-2xs animate-in fade-in duration-150"
               onClick={() => setSelectedDayIdx(null)}
             />
 
@@ -840,6 +853,40 @@ export const PatternBuilder = ({
                   })}
                 </div>
               </div>
+
+              {/* Reorder Day Controls (Touch-Friendly) */}
+              {days.length > 1 && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={selectedDayIdx === 0}
+                    onClick={() => {
+                      if (selectedDayIdx <= 0) return;
+                      const targetIdx = selectedDayIdx - 1;
+                      handleMoveDay(selectedDayIdx, targetIdx);
+                      setSelectedDayIdx(targetIdx);
+                      hapticSelection();
+                    }}
+                    className="py-2 px-3 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 disabled:pointer-events-none text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    ◀ Sola
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedDayIdx >= days.length - 1}
+                    onClick={() => {
+                      if (selectedDayIdx >= days.length - 1) return;
+                      const targetIdx = selectedDayIdx + 1;
+                      handleMoveDay(selectedDayIdx, targetIdx);
+                      setSelectedDayIdx(targetIdx);
+                      hapticSelection();
+                    }}
+                    className="py-2 px-3 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 disabled:pointer-events-none text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    Sağa ▶
+                  </button>
+                </div>
+              )}
 
               {/* Bottom Action: Günü Sil */}
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800">

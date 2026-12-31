@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { usePwa } from '../utils/pwa';
 import { hapticTap, hapticSuccess } from '../utils/haptics';
+import { useModalKeyboard } from '../utils/backButton';
 
 // Apple SF Symbol: Native Share Icon
 const AppleShareIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
@@ -68,6 +69,8 @@ export const PwaInstallPrompt: React.FC = () => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [isSuccessLocal, setIsSuccessLocal] = useState(false);
 
+  useModalKeyboard(isInstallGuideOpen, closeGuide);
+
   const handleInstallClick = async () => {
     hapticTap();
     const success = await promptInstall();
@@ -107,6 +110,9 @@ export const PwaInstallPrompt: React.FC = () => {
           {/* Dialog Container */}
           <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pt-[calc(var(--sat)+1rem)] pb-[calc(var(--sab)+0.75rem)] px-3 sm:px-4 pointer-events-none">
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Uygulamayı Telefona Yükle"
               initial={{ opacity: 0, y: 35, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 20, scale: 0.95 }}

@@ -1,9 +1,27 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import LanguageDetector from 'i18next-browser-languagedetector';
+
+const getInitialLanguage = (): 'tr' | 'en' => {
+  if (typeof window === 'undefined') return 'tr';
+  try {
+    const raw = localStorage.getItem('vardiya-settings');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const lang = parsed?.state?.language;
+      if (lang === 'en' || lang === 'tr') {
+        return lang;
+      }
+    }
+  } catch {}
+  return 'tr';
+};
+
+const initialLng = getInitialLanguage();
+if (typeof document !== 'undefined') {
+  document.documentElement.lang = initialLng;
+}
 
 i18n
-  .use(LanguageDetector)
   .use(initReactI18next)
   .init({
     resources: {
@@ -183,10 +201,19 @@ i18n
           onboarding_finish_btn: "Vardiya Takvimimi Aç 🚀",
           onboarding_reopen_btn: "İlk Kurulum Sihirbazı",
           onboarding_reopen_desc: "Ekip, tema ve takvim tercihlerinizi adımlarla baştan yapılandırın.",
-          onboarding_team_selected_preview: "{{team}} Ekibi (32 Günlük Döngü)",
+          onboarding_team_selected_preview: "{{team}} Ekibi (48 Günlük Döngü)",
           onboarding_team_choose_sub: "Alt Ekibinizi Seçin:",
           onboarding_guest_continue: "Giriş Yapmadan Devam Et (Cihazımda Sakla)",
           onboarding_guest_notice: "Verileriniz tarayıcınızın güvenli yerel hafızasında saklanır. İstediğiniz zaman Ayarlar'dan hesabınızı bağlayabilirsiniz.",
+          preview: "Önizleme",
+          personnel_info: "Personel Bilgileri",
+          theme: "Uygulama Teması",
+          app_language: "Uygulama Dili",
+          confirm_cancel: "Vazgeç",
+          web_app_install_title: "Web Uygulaması (Ana Ekrana Ekle)",
+          web_app_install_desc: "İnternetsiz tam ekran kullanım için tarayıcıdan kurun.",
+          install_guide_btn: "Kurulum Rehberi",
+          no_shift_defined: "Vardiya tanımlı değil",
         }
       },
       en: {
@@ -365,13 +392,23 @@ i18n
           onboarding_finish_btn: "Open Shift Calendar 🚀",
           onboarding_reopen_btn: "Setup Wizard",
           onboarding_reopen_desc: "Step through your team, theme, and calendar setup again.",
-          onboarding_team_selected_preview: "{{team}} Team (32-day Cycle)",
+          onboarding_team_selected_preview: "{{team}} Team (48-day Cycle)",
           onboarding_team_choose_sub: "Select Your Subteam:",
           onboarding_guest_continue: "Continue without Login (Keep on Device)",
           onboarding_guest_notice: "Your data is stored safely in browser storage. You can link your account anytime in Settings.",
+          preview: "Preview",
+          personnel_info: "Personnel Information",
+          theme: "Application Theme",
+          app_language: "Application Language",
+          confirm_cancel: "Cancel",
+          web_app_install_title: "Web App (Add to Home Screen)",
+          web_app_install_desc: "Install from your browser for offline full-screen access.",
+          install_guide_btn: "Install Guide",
+          no_shift_defined: "No shift defined",
         }
       }
     },
+    lng: initialLng,
     fallbackLng: 'tr',
     interpolation: {
       escapeValue: false,

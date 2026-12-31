@@ -16,6 +16,8 @@ import { db, type ShiftType, ensureDefaultShiftTypes, isFixedShiftType } from '.
 import { ShiftTypeModal } from './ShiftTypeModal';
 import { ShiftIcon } from '../utils/shiftIcons';
 import { triggerAutoSync } from '../services/syncService';
+import { useAppStore } from '../store/useAppStore';
+import { hapticTap, hapticSelection } from '../utils/haptics';
 
 interface ShiftTypeItemRowProps {
   st: ShiftType;
@@ -43,11 +45,7 @@ const ShiftTypeItemRow = ({
     setIsDragging(true);
 
     // Titreşim geribildirimi
-    if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      try {
-        navigator.vibrate(35);
-      } catch {}
-    }
+    hapticSelection();
 
     dragControls.start(e);
   };
@@ -59,11 +57,7 @@ const ShiftTypeItemRow = ({
       dragOccurred.current = false;
     }, 150);
 
-    if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      try {
-        navigator.vibrate(25);
-      } catch {}
-    }
+    hapticTap();
   };
 
   const handleCardClick = () => {
@@ -88,11 +82,10 @@ const ShiftTypeItemRow = ({
       }}
       whileDrag={{
         scale: 1.03,
-        boxShadow:
-          '0 25px 35px -5px rgba(0, 0, 0, 0.28), 0 10px 15px -5px rgba(0, 0, 0, 0.15)',
+        boxShadow: '0 12px 24px -6px rgba(0, 0, 0, 0.22)',
         zIndex: 100,
       }}
-      className={`p-2.5 sm:p-3 rounded-2xl border flex items-center justify-between relative overflow-hidden select-none transition-all duration-150 cursor-pointer active:scale-[0.99] max-w-full min-w-0 ${
+      className={`p-2.5 sm:p-3 rounded-2xl border flex items-center justify-between relative overflow-hidden select-none transition-colors duration-150 cursor-pointer active:scale-[0.99] max-w-full min-w-0 ${
         isDragging
           ? 'ring-2 ring-primary-500 shadow-2xl bg-card border-primary-500 cursor-grabbing'
           : isReorderMode
@@ -144,7 +137,7 @@ const ShiftTypeItemRow = ({
               {st.name}
             </h3>
             {isDragging ? (
-              <span className="text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-full font-bold tracking-wider shrink-0 bg-primary-500 text-white animate-pulse">
+              <span className="text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-full font-bold tracking-wider shrink-0 bg-primary-600 text-white shadow-2xs ring-1 ring-primary-400/50">
                 📌 Taşınıyor
               </span>
             ) : st.isSystem ? (
@@ -245,25 +238,36 @@ export const ShiftTypesTab = () => {
   const [editingType, setEditingType] = useState<ShiftType | null>(null);
   const [isReorderMode, setIsReorderMode] = useState(false);
 
-  // Sync DB list to local state
+  // Sync DB list to local state (already sorted by useLiveQuery)
   useEffect(() => {
     if (shiftTypesFromDb) {
-      const sorted = [...shiftTypesFromDb].sort(
-        (a, b) => (a.order ?? 0) - (b.order ?? 0)
-      );
-      setItems(sorted);
+      setItems(shiftTypesFromDb);
     }
   }, [shiftTypesFromDb]);
 
-  const handleReorder = async (newOrder: ShiftType[]) => {
-    setItems(newOrder);
-    // Persist new order into Dexie DB
-    await db.transaction('rw', db.shiftTypes, async () => {
-      for (let i = 0; i < newOrder.length; i++) {
-        await db.shiftTypes.update(newOrder[i].id, { order: i });
+  const reorderTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (reorderTimeoutRef.current) {
+        clearTimeout(reorderTimeoutRef.current);
       }
-    });
-    triggerAutoSync();
+    };
+  }, []);
+
+  const handleReorder = (newOrder: ShiftType[]) => {
+    setItems(newOrder);
+    if (reorderTimeoutRef.current) {
+      clearTimeout(reorderTimeoutRef.current);
+    }
+    reorderTimeoutRef.current = setTimeout(async () => {
+      await db.transaction('rw', db.shiftTypes, async () => {
+        for (let i = 0; i < newOrder.length; i++) {
+          await db.shiftTypes.update(newOrder[i].id, { order: i });
+        }
+      });
+      triggerAutoSync();
+    }, 300);
   };
 
   const handleEdit = (st: ShiftType) => {
@@ -278,21 +282,57 @@ export const ShiftTypesTab = () => {
 
   const handleDelete = async (st: ShiftType) => {
     if (st.isSystem || isFixedShiftType(st)) {
-      alert(
+      useAppStore.getState().showGlobalToast(
         st.isSystem
           ? t('system_type_cannot_delete', 'Sistem vardiya tipleri silinemez.')
-          : t('default_fixed_cannot_delete', 'Varsayılan sabit vardiya tipleri (Sabah, Öğle, Gece, Off, Rapor) silinemez.')
+          : t('default_fixed_cannot_delete', 'Varsayılan sabit vardiya tipleri (Sabah, Öğle, Gece, Off, Rapor, Mazeret) silinemez.')
       );
       return;
     }
-    if (confirm(`"${st.name}" vardiya tipini silmek istediğinize emin misiniz?`)) {
+    const [patterns, exceptions] = await Promise.all([
+      db.patterns.toArray(),
+      db.exceptions.toArray(),
+    ]);
+    const referencingPatterns = patterns.filter((p) =>
+      p.days?.some((d) => d.shiftTypeId === st.id)
+    );
+    const referencingExceptions = exceptions.filter((e) => e.shiftTypeId === st.id);
+    const warnings: string[] = [];
+    if (referencingPatterns.length > 0) {
+      warnings.push(
+        `Düzenler: ${referencingPatterns.map((p) => p.name).join(', ')}`
+      );
+    }
+    if (referencingExceptions.length > 0) {
+      warnings.push(`${referencingExceptions.length} adet özel mesai/vardiya değişim kaydı`);
+    }
+    const message =
+      warnings.length > 0
+        ? `Bu vardiya tipi şu kayıtlarda kullanılıyor:\n• ${warnings.join('\n• ')}\n\nYine de silmek istediğinize emin misiniz?`
+        : 'Bu vardiya tipini kalıcı olarak silmek istediğinize emin misiniz?';
+    const ok = await useAppStore.getState().requestConfirm({
+      title: 'Vardiya Tipini Sil',
+      subtitle: st.name,
+      message,
+      confirmLabel: 'Evet, Sil',
+      cancelLabel: 'Vazgeç',
+      variant: 'danger',
+    });
+    if (ok) {
       await db.shiftTypes.delete(st.id);
       triggerAutoSync();
     }
   };
 
   const handleRestoreDefaults = async () => {
-    if (confirm('Varsayılan vardiya tipleri geri yüklensin mi?')) {
+    const ok = await useAppStore.getState().requestConfirm({
+      title: 'Varsayılan Tipleri Yükle',
+      message: 'Mevcut vardiya tipleri temizlenip varsayılan tipler yeniden yüklenecektir. Devam edilsin mi?',
+      confirmLabel: 'Evet, Yükle',
+      cancelLabel: 'Vazgeç',
+      variant: 'primary',
+    });
+    if (ok) {
       await db.shiftTypes.clear();
       await ensureDefaultShiftTypes();
       triggerAutoSync();
@@ -352,7 +392,7 @@ export const ShiftTypesTab = () => {
       {isReorderMode && (
         <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 p-2.5 sm:p-3 rounded-2xl flex items-center justify-between gap-2 animate-in fade-in duration-200">
           <div className="flex items-center space-x-2 text-xs text-emerald-800 dark:text-emerald-200 font-medium min-w-0">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping shrink-0" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500 ring-[3px] ring-emerald-500/25 shrink-0" />
             <span className="truncate">Sol tutamaçtan tutup kartların sırasını değiştirebilirsiniz.</span>
           </div>
           <button

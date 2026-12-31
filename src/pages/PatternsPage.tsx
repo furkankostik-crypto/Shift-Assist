@@ -22,17 +22,17 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { motion, AnimatePresence } from 'framer-motion';
 import { db, type ShiftPattern, DEFAULT_PATTERN_START_DATE } from '../db/db';
 import { PatternBuilder } from '../components/PatternBuilder';
 import { SetPatternStartDateModal } from '../components/SetPatternStartDateModal';
 import { ShiftTypesTab } from '../components/ShiftTypesTab';
 import { triggerAutoSync } from '../services/syncService';
+import { useAppStore } from '../store/useAppStore';
 import { hapticTap, hapticSuccess } from '../utils/haptics';
 
 const GROUPS = ['A', 'B', 'C', 'D'] as const;
 type GroupType = typeof GROUPS[number];
-const SUB_TEAMS = [1, 2, 3, 4] as const;
+const SUB_TEAMS = [1, 2, 3, 4, 5, 6] as const;
 
 const getPatternColumns = (pattern: ShiftPattern): number => {
   if (pattern.columns && pattern.columns > 0) return pattern.columns;
@@ -51,14 +51,13 @@ const PatternsPage = () => {
   const { t, i18n } = useTranslation();
   const dateLocale = i18n.language?.startsWith('tr') ? tr : enUS;
 
-  // Batched live query for patterns, active patterns, and shift types
+  // Batched live query for patterns and active patterns
   const dbData = useLiveQuery(async () => {
-    const [patterns, activePatterns, shiftTypes] = await Promise.all([
+    const [patterns, activePatterns] = await Promise.all([
       db.patterns.toArray(),
       db.activePatterns.toArray(),
-      db.shiftTypes.toArray(),
     ]);
-    return { patterns, activePatterns, shiftTypes };
+    return { patterns, activePatterns };
   }, []);
 
   const patterns = dbData?.patterns;
@@ -80,7 +79,7 @@ const PatternsPage = () => {
   const activePattern = patterns?.find((p) => p.id === activePatternObj?.patternId);
 
   const activePatternId = activePatternObj?.patternId;
-  const defaultPatternMatch = activePatternId?.match(/^pattern-([a-d])([1-4])$/);
+  const defaultPatternMatch = activePatternId?.match(/^pattern-([a-d])([1-6])$/);
   const matchedGroup = defaultPatternMatch ? (defaultPatternMatch[1].toUpperCase() as GroupType) : null;
   const isDefaultActivePattern = !!defaultPatternMatch;
   const activeDefaultTeamCode = defaultPatternMatch
@@ -94,10 +93,10 @@ const PatternsPage = () => {
     }
   }, [matchedGroup]);
 
-  // Custom user patterns (exclude built-in pattern-a1 to pattern-d4)
+  // Custom user patterns (exclude built-in pattern-a1 to pattern-d6)
   const customPatterns = useMemo(() => {
     if (!patterns) return [];
-    return patterns.filter((p) => !/^pattern-[a-d][1-4]$/.test(p.id));
+    return patterns.filter((p) => !/^pattern-[a-d][1-6]$/.test(p.id));
   }, [patterns]);
 
   // Toast notification state
@@ -121,11 +120,17 @@ const PatternsPage = () => {
   const handleApplyStartDateFromList = async (startDate: string) => {
     if (!patternForStartDate) return;
 
-    await db.activePatterns.clear();
-    await db.activePatterns.add({
-      id: crypto.randomUUID(),
-      patternId: patternForStartDate.id,
-      startDate: startDate,
+    const isDefaultPattern = /^pattern-[a-d][1-6]$/.test(patternForStartDate.id);
+    await db.transaction('rw', [db.patterns, db.activePatterns], async () => {
+      if (!isDefaultPattern) {
+        await db.patterns.update(patternForStartDate.id, { startDate });
+      }
+      await db.activePatterns.clear();
+      await db.activePatterns.add({
+        id: crypto.randomUUID(),
+        patternId: patternForStartDate.id,
+        startDate: startDate,
+      });
     });
     triggerAutoSync();
 
@@ -136,11 +141,13 @@ const PatternsPage = () => {
   const handleSelectTeam = async (group: GroupType, sub: number) => {
     hapticTap();
     const patternId = `pattern-${group.toLowerCase()}${sub}`;
-    await db.activePatterns.clear();
-    await db.activePatterns.add({
-      id: 'default-active-pattern',
-      patternId,
-      startDate: DEFAULT_PATTERN_START_DATE,
+    await db.transaction('rw', db.activePatterns, async () => {
+      await db.activePatterns.clear();
+      await db.activePatterns.add({
+        id: 'default-active-pattern',
+        patternId,
+        startDate: DEFAULT_PATTERN_START_DATE,
+      });
     });
     triggerAutoSync();
     hapticSuccess();
@@ -148,7 +155,15 @@ const PatternsPage = () => {
   };
 
   const handleDeletePattern = async (pattern: ShiftPattern) => {
-    if (confirm(`"${pattern.name}" düzenini silmek istediğinize emin misiniz?`)) {
+    const ok = await useAppStore.getState().requestConfirm({
+      title: 'Vardiya Düzenini Sil',
+      subtitle: pattern.name,
+      message: 'Bu özel vardiya düzeni takvimden ve listenizden kalıcı olarak silinecektir.',
+      confirmLabel: 'Evet, Sil',
+      cancelLabel: 'Vazgeç',
+      variant: 'danger',
+    });
+    if (ok) {
       await db.patterns.delete(pattern.id);
       if (activePatternObj?.patternId === pattern.id) {
         await db.activePatterns.clear();
@@ -202,7 +217,7 @@ const PatternsPage = () => {
               </div>
 
               {/* Main Dual Tab Switcher */}
-              <div className="flex items-center space-x-1.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shrink-0 self-start sm:self-auto">
+              <div className="flex items-center space-x-1.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shrink-0 self-start sm:self-auto max-w-full overflow-x-auto no-scrollbar">
                 <button
                   type="button"
                   onClick={() => setActiveTab('patterns')}
@@ -239,7 +254,7 @@ const PatternsPage = () => {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center space-x-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-500/20 animate-pulse shrink-0" />
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-500/20 shrink-0" />
                         <span className="text-[10.5px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                           Şu Anda Takvimde Aktif Düzen
                         </span>
@@ -288,10 +303,10 @@ const PatternsPage = () => {
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100">
-                            2026 Vardiya Ekipleri
+                            Dengeli Off Ekipleri
                           </h2>
                           <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-primary-50 dark:bg-primary-950/60 text-primary-600 dark:text-primary-400 border border-primary-500/20">
-                            32 Günlük Döngü
+                            48 Günlük Döngü
                           </span>
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5 flex items-center gap-1.5">
@@ -331,10 +346,10 @@ const PatternsPage = () => {
                     <div className="flex items-center space-x-2">
                       <Users className="w-4 h-4 text-primary-500" />
                       <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100">
-                        2026 Vardiya Ekipleri
+                        Dengeli Off Ekipleri
                       </h2>
                       <span className="text-[10.5px] font-black px-2 py-0.5 rounded-full bg-primary-50 dark:bg-primary-950/60 text-primary-600 dark:text-primary-400 border border-primary-500/20">
-                        32 Günlük Döngü
+                        48 Günlük Döngü
                       </span>
                     </div>
                     <button
@@ -379,8 +394,8 @@ const PatternsPage = () => {
                     })}
                   </div>
 
-                  {/* Sub-teams single row: A1, A2, A3, A4 or D1, D2, D3, D4 */}
-                  <div className="grid grid-cols-4 gap-1.5 sm:gap-2 pt-1">
+                  {/* Sub-teams grid: A1..A6, B1..B6, C1..C6, D1..D6 */}
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 sm:gap-2 pt-1">
                     {SUB_TEAMS.map((sub) => {
                       const patternId = `pattern-${selectedGroup.toLowerCase()}${sub}`;
                       const isTeamActive = activePatternObj?.patternId === patternId;
@@ -419,7 +434,7 @@ const PatternsPage = () => {
 
               {/* 3. Özel Vardiya Düzenleri Başlığı ve Listesi */}
               <div className="space-y-3 pt-1">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center space-x-2">
                     <Sparkles className="w-4 h-4 text-amber-500" />
                     <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100">
@@ -490,7 +505,7 @@ const PatternsPage = () => {
                         >
                           {/* COLLAPSED / MAIN CARD VIEW */}
                           <div className="p-3.5 sm:p-4 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center gap-2 flex-wrap min-w-0">
                                 <h3 className="font-extrabold text-base text-slate-900 dark:text-white truncate">
                                   {pattern.name}
@@ -561,17 +576,16 @@ const PatternsPage = () => {
                           </div>
 
                           {/* EXPANDED DETAILS */}
-                          <AnimatePresence>
-                            {isExpanded && (
-                              <motion.div
-                                initial={{ opacity: 0, height: 0 }}
-                                animate={{ opacity: 1, height: 'auto' }}
-                                exit={{ opacity: 0, height: 0 }}
-                                transition={{ duration: 0.2, ease: 'easeInOut' }}
-                                className="overflow-hidden border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-3.5 sm:p-4 space-y-3"
-                              >
+                          <div
+                            className={`grid transition-[grid-template-rows,opacity] duration-200 ease-in-out ${
+                              isExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                            }`}
+                          >
+                            <div className="overflow-hidden">
+                              {isExpanded && (
+                                <div className="border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-3.5 sm:p-4 space-y-3">
                                 {isActive && activePatternObj?.startDate && (
-                                  <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-card border border-slate-200/90 dark:border-slate-700/80 text-xs shadow-2xs">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-card border border-slate-200/90 dark:border-slate-700/80 text-xs shadow-2xs">
                                     <div className="flex items-center space-x-2 text-slate-700 dark:text-slate-300">
                                       <CalendarIcon className="w-4 h-4 text-primary-600 dark:text-primary-400 shrink-0" />
                                       <span className="text-slate-500 dark:text-slate-400 font-medium">
@@ -619,7 +633,7 @@ const PatternsPage = () => {
                                           {i + 1}
                                         </span>
                                         <div className="w-full text-center px-0.5 my-auto">
-                                          <div className="font-black text-[9px] sm:text-[11px] text-white truncate leading-tight drop-shadow-2xs">
+                                          <div className="font-black text-[9px] sm:text-[11px] text-white truncate leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.28)]">
                                             {d.name}
                                           </div>
                                         </div>
@@ -632,9 +646,10 @@ const PatternsPage = () => {
                                     ))}
                                   </div>
                                 </div>
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
+                                </div>
+                              )}
+                            </div>
+                          </div>
 
                           {/* BOTTOM FOOTER BAR */}
                           <div className="flex items-center justify-between px-3.5 sm:px-4 py-2.5 bg-slate-50/60 dark:bg-slate-900/50 border-t border-slate-100 dark:border-slate-800">
@@ -696,9 +711,9 @@ const PatternsPage = () => {
         initialDate={
           patternForStartDate && activePatternObj?.patternId === patternForStartDate.id
             ? activePatternObj.startDate
-            : /^pattern-[a-d][1-4]$/.test(patternForStartDate?.id || '')
+            : /^pattern-[a-d][1-6]$/.test(patternForStartDate?.id || '')
             ? DEFAULT_PATTERN_START_DATE
-            : undefined
+            : patternForStartDate?.startDate
         }
         onClose={() => setPatternForStartDate(null)}
         onApply={handleApplyStartDateFromList}
@@ -707,7 +722,7 @@ const PatternsPage = () => {
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-[calc(5.5rem+var(--sab))] left-1/2 -translate-x-1/2 z-50 animate-in fade-in slide-in-from-bottom-5 duration-200">
-          <div className="bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 px-4 py-2.5 rounded-2xl shadow-xl flex items-center space-x-2 text-xs font-bold border border-slate-700/50 dark:border-slate-300/50 backdrop-blur-md">
+          <div className="bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2.5 rounded-2xl shadow-xl flex items-center space-x-2 text-xs font-bold border border-slate-700/50 dark:border-slate-300/50">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0" />
             <span>{toastMessage}</span>
           </div>

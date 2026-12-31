@@ -1,5 +1,7 @@
 {
   "version": "1.4.9",
+  "apkVersion": "1.4.9",
+  "apkUrl": "/shift-assist-latest.apk",
   "buildDate": "2026-10-27",
   "minSupportedVersion": "1.0.0",
   "features": [

@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { getShiftForDate, resolveShiftDayWithTypes } from '../shiftLogic';
-import { createTeamPattern, type ShiftPattern } from '../../db/db';
+import {
+  createTeamPattern,
+  DEFAULT_PATTERN_START_DATE,
+  DEFAULT_PATTERNS,
+  type ShiftPattern,
+} from '../../db/db';
 
 describe('shiftLogic - getShiftForDate', () => {
   const samplePattern: ShiftPattern = {
@@ -61,19 +66,55 @@ describe('shiftLogic - getShiftForDate', () => {
     expect(oneCycleBefore?.name).toBe('Gündüz 1');
   });
 
-  it('should accurately calculate shifts for official 32-day HAT team patterns', () => {
+  it('should accurately calculate shifts for official 48-day Dengeli Off team patterns', () => {
+    expect(DEFAULT_PATTERNS).toHaveLength(24);
+    expect(DEFAULT_PATTERN_START_DATE).toBe('2026-12-28');
+
+    // Every team in the 48-day Dengeli Off cycle must have 11 Sabah, 12 Öğle, 11 Gece, 14 Off
+    for (const pattern of DEFAULT_PATTERNS) {
+      expect(pattern.cycleLength).toBe(48);
+      expect(pattern.days).toHaveLength(48);
+      const counts = { Sabah: 0, Öğle: 0, Gece: 0, Off: 0 };
+      for (const d of pattern.days) {
+        counts[d.name as keyof typeof counts] += 1;
+      }
+      expect(counts).toEqual({ Sabah: 11, Öğle: 12, Gece: 11, Off: 14 });
+    }
+
+    // Spot-check exact dates from Dengeli Off.xlsx (anchor: 2026-12-28)
+    const check = (team: string, y: number, m: number, d: number, expectedName: string) => {
+      const p = createTeamPattern(team);
+      const shift = getShiftForDate(new Date(y, m - 1, d), p, DEFAULT_PATTERN_START_DATE);
+      expect(shift?.name, `${team} on ${y}-${m}-${d}`).toBe(expectedName);
+    };
+
+    // Day 1 (2026-12-28): A=Off, B1..B5=Sabah, B6=Off (48-day periodic), C=Öğle, D=Gece
+    check('A1', 2026, 12, 28, 'Off');
+    check('B1', 2026, 12, 28, 'Sabah');
+    check('C1', 2026, 12, 28, 'Öğle');
+    check('D1', 2026, 12, 28, 'Gece');
+
+    // Extra OFF days directly from Dengeli Off.xlsx rows 4..68
+    check('D4', 2026, 12, 29, 'Off'); // Row 4: D4 dropped 2nd night
+    check('A1', 2026, 12, 30, 'Off'); // Row 5: A1 dropped 1st morning
+    check('A2', 2026, 12, 30, 'Sabah');
+    check('C6', 2026, 12, 31, 'Off'); // Row 6: C6 dropped 2nd night
+    check('D1', 2027, 1, 1, 'Off');   // Row 7: D1 dropped 1st morning
+    check('B4', 2027, 1, 2, 'Off');   // Row 8: B4 dropped 2nd night
+    check('C3', 2027, 1, 3, 'Off');   // Row 9: C3 dropped 1st morning
+    check('A5', 2027, 1, 4, 'Off');   // Row 10: A5 dropped 2nd night
+    check('B1', 2027, 1, 5, 'Off');   // Row 11: B1 dropped 1st morning
+    check('A1', 2027, 1, 20, 'Off');  // Row 26: A1 dropped 2nd night
+    check('D1', 2027, 1, 22, 'Off');  // Row 28: D1 dropped 2nd night
+    check('C1', 2027, 2, 4, 'Off');   // Row 41: C1 dropped 1st morning
+    check('B6', 2027, 2, 14, 'Off');  // Row 51 (Day 49): B6 dropped 1st morning
+    check('A1', 2027, 2, 16, 'Off');  // Row 53 (Day 51): A1 repeats after 48 days
+    check('D6', 2027, 3, 3, 'Off');   // Row 68 (Day 66): D6 dropped 2nd night
+
+    // 48 days later: 2027-02-14 repeats day 1
     const d1Pattern = createTeamPattern('D1');
-    expect(d1Pattern.cycleLength).toBe(32);
-    expect(d1Pattern.days.length).toBe(32);
-
-    // Day 1 of D1 pattern
-    const day1 = getShiftForDate(new Date(2026, 0, 12), d1Pattern, patternStartDate);
-    expect(day1).toBeDefined();
-    expect(day1?.dayIndex).toBe(1);
-
-    // 32 days later: 2026-02-13 should repeat day 1
-    const day33 = getShiftForDate(new Date(2026, 1, 13), d1Pattern, patternStartDate);
-    expect(day33?.dayIndex).toBe(1);
+    const day49 = getShiftForDate(new Date(2027, 1, 14), d1Pattern, DEFAULT_PATTERN_START_DATE);
+    expect(day49?.dayIndex).toBe(1);
   });
 
   it('should return null gracefully for empty or invalid pattern', () => {
@@ -85,6 +126,25 @@ describe('shiftLogic - getShiftForDate', () => {
     };
     const shift = getShiftForDate(new Date(2026, 0, 12), emptyPattern, patternStartDate);
     expect(shift).toBeNull();
+  });
+
+  it('should return null for empty or invalid startDate and accept ISO timestamps', () => {
+    expect(getShiftForDate(new Date(2026, 0, 12), samplePattern, '')).toBeNull();
+    expect(getShiftForDate(new Date(2026, 0, 12), samplePattern, 'not-a-date')).toBeNull();
+
+    const fromIso = getShiftForDate(new Date(2026, 0, 13), samplePattern, '2026-01-12T00:00:00.000Z');
+    expect(fromIso?.dayIndex).toBe(2);
+  });
+
+  it('should compute exact day diffs across DST boundaries', () => {
+    // 2026-03-29 and 2026-10-25 are DST transition dates in EU/US-like zones
+    const marchStart = '2026-03-28';
+    expect(getShiftForDate(new Date(2026, 2, 29), samplePattern, marchStart)?.dayIndex).toBe(2);
+    expect(getShiftForDate(new Date(2026, 2, 30), samplePattern, marchStart)?.dayIndex).toBe(3);
+
+    const octStart = '2026-10-24';
+    expect(getShiftForDate(new Date(2026, 9, 25), samplePattern, octStart)?.dayIndex).toBe(2);
+    expect(getShiftForDate(new Date(2026, 9, 26), samplePattern, octStart)?.dayIndex).toBe(3);
   });
 });
 

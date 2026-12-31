@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAuthStore, type AuthModalView } from '../store/useAuthStore';
+import { useModalKeyboard } from '../utils/backButton';
 import {
   X,
   Cloud,
@@ -25,7 +27,19 @@ export const AuthModal = () => {
     registerWithEmail,
     resetPassword,
     isConfigured,
-  } = useAuthStore();
+  } = useAuthStore(
+    useShallow((state) => ({
+      isAuthModalOpen: state.isAuthModalOpen,
+      closeAuthModal: state.closeAuthModal,
+      authModalView: state.authModalView,
+      setAuthModalView: state.setAuthModalView,
+      loginWithGoogle: state.loginWithGoogle,
+      loginWithEmail: state.loginWithEmail,
+      registerWithEmail: state.registerWithEmail,
+      resetPassword: state.resetPassword,
+      isConfigured: state.isConfigured,
+    }))
+  );
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -36,6 +50,8 @@ export const AuthModal = () => {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useModalKeyboard(isAuthModalOpen, closeAuthModal);
 
   if (!isAuthModalOpen) return null;
 
@@ -100,9 +116,14 @@ export const AuthModal = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center pt-[calc(var(--sat)+1rem)] pb-[calc(var(--sab)+1rem)] px-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200 overflow-y-auto">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) closeAuthModal();
+      }}
+      className="fixed inset-0 z-[70] flex items-center justify-center pt-[calc(var(--sat)+1rem)] pb-[calc(var(--sab)+1rem)] px-4 bg-slate-950/65 dark:bg-black/75 backdrop-blur-xs animate-in fade-in duration-200 overflow-y-auto"
+    >
       <div
-        className="bg-card w-full max-w-md rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800 relative animate-in zoom-in-95 duration-200 text-slate-800 dark:text-slate-100 max-h-[calc(100dvh-var(--sat)-var(--sab)-2rem)] overflow-y-auto my-auto"
+        className="bg-card w-full max-w-md rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-700/85 dark:ring-1 dark:ring-white/8 relative animate-in zoom-in-95 duration-200 text-slate-800 dark:text-slate-100 max-h-[calc(100dvh-var(--sat)-var(--sab)-2rem)] overflow-y-auto my-auto"
         role="dialog"
         aria-modal="true"
       >

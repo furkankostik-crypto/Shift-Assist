@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { format, parseISO, isSunday } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { tr, enUS } from 'date-fns/locale';
 import {
   Palmtree,
@@ -19,13 +19,16 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
 import { db, type ShiftPattern, type ShiftException } from '../db/db';
 import { useAppStore } from '../store/useAppStore';
+import { useShallow } from 'zustand/react/shallow';
 import { triggerAutoSync } from '../services/syncService';
+import { Share2 } from 'lucide-react';
 import {
   getLeavePeriod,
+  groupVacationBlocks,
   LEAVE_PERIODS_INFO,
   type LeavePeriod,
 } from '../utils/leavePlanner';
-import { isOfficialHoliday } from '../utils/holidays';
+import { shareLeaveSummaryText } from '../utils/shareSchedule';
 import { LeaveBalancesSummary } from '../components/LeaveBalancesSummary';
 
 interface SavedLeaveGroup {
@@ -40,6 +43,8 @@ interface SavedLeaveGroup {
   exceptions: ShiftException[];
 }
 
+const EMPTY_EXCEPTIONS: ShiftException[] = [];
+
 export const LeavePlannerPage: React.FC = () => {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -53,104 +58,72 @@ export const LeavePlannerPage: React.FC = () => {
     isLeavePlanningMinimized,
     restoreLeavePlanning,
     closeLeavePlanning,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      setSelectedDate: s.setSelectedDate,
+      leavePlanningYear: s.leavePlanningYear,
+      setLeavePlanningYear: s.setLeavePlanningYear,
+      openLeavePlanning: s.openLeavePlanning,
+      isLeavePlanningOpen: s.isLeavePlanningOpen,
+      isLeavePlanningMinimized: s.isLeavePlanningMinimized,
+      restoreLeavePlanning: s.restoreLeavePlanning,
+      closeLeavePlanning: s.closeLeavePlanning,
+    }))
+  );
 
   const currentYear = new Date().getFullYear();
   const selectedYear = leavePlanningYear;
   const setSelectedYear = setLeavePlanningYear;
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Load database data in a single batched query
+  // Load only the active pattern and all exceptions (cross-year anniversary balances need all exceptions)
   const dbData = useLiveQuery(async () => {
-    const [patterns, activePatterns, exceptions] = await Promise.all([
-      db.patterns.toArray(),
+    const [activePatterns, exceptions] = await Promise.all([
       db.activePatterns.toArray(),
       db.exceptions.toArray(),
     ]);
-    return { patterns, activePatterns, exceptions };
+    const activeId = activePatterns[0]?.patternId;
+    const currentPattern = activeId ? await db.patterns.get(activeId) : undefined;
+    return { currentPattern, exceptions };
   }, []);
 
-  const patterns = dbData?.patterns;
-  const activePatterns = dbData?.activePatterns;
+  const currentPattern: ShiftPattern | undefined = dbData?.currentPattern;
   const exceptions = dbData?.exceptions;
 
-  const activePatternObj = activePatterns?.[0];
-  const currentPattern: ShiftPattern | undefined = patterns?.find(
-    (p) => p.id === activePatternObj?.patternId
-  );
-
-  // Saved vacation exceptions for selected year
+  // Saved vacation exceptions for selected year (deduplicated by date)
   const savedVacationsInYear = useMemo(() => {
     if (!exceptions) return [];
     const yStartStr = `${selectedYear}-01-01`;
     const yEndStr = `${selectedYear}-12-31`;
-    return exceptions
-      .filter((ex) => ex.type === 'VACATION' && ex.date >= yStartStr && ex.date <= yEndStr)
-      .sort((a, b) => a.date.localeCompare(b.date));
-  }, [exceptions, selectedYear]);
-
-  // Group contiguous saved vacation exceptions into blocks
-  const savedLeaveGroups = useMemo(() => {
-    if (savedVacationsInYear.length === 0) return [];
-    const groups: SavedLeaveGroup[] = [];
-    let currentGroup: ShiftException[] = [];
-
-    for (let i = 0; i < savedVacationsInYear.length; i++) {
-      const curr = savedVacationsInYear[i];
-      if (currentGroup.length === 0) {
-        currentGroup.push(curr);
-      } else {
-        const prev = currentGroup[currentGroup.length - 1];
-        const prevTime = parseISO(prev.date).getTime();
-        const currTime = parseISO(curr.date).getTime();
-        const diffDays = Math.round((currTime - prevTime) / 86400000);
-
-        if (diffDays <= 4) {
-          currentGroup.push(curr);
-        } else {
-          const sDate = parseISO(currentGroup[0].date);
-          const eDate = parseISO(currentGroup[currentGroup.length - 1].date);
-          const deductible = currentGroup.filter((ex) => {
-            const d = parseISO(ex.date);
-            return !isSunday(d) && !isOfficialHoliday(d);
-          }).length;
-          groups.push({
-            id: currentGroup[0].id,
-            startDate: sDate,
-            endDate: eDate,
-            startDateStr: currentGroup[0].date,
-            endDateStr: currentGroup[currentGroup.length - 1].date,
-            dayCount: currentGroup.length,
-            deductibleDays: deductible,
-            period: getLeavePeriod(sDate),
-            exceptions: [...currentGroup],
-          });
-          currentGroup = [curr];
-        }
+    const byDate = new Map<string, ShiftException>();
+    for (const ex of exceptions) {
+      if (ex.type === 'VACATION' && ex.date >= yStartStr && ex.date <= yEndStr) {
+        byDate.set(ex.date, ex);
       }
     }
+    return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+  }, [exceptions, selectedYear]);
 
-    if (currentGroup.length > 0) {
-      const sDate = parseISO(currentGroup[0].date);
-      const eDate = parseISO(currentGroup[currentGroup.length - 1].date);
-      const deductible = currentGroup.filter((ex) => {
-        const d = parseISO(ex.date);
-        return !isSunday(d) && !isOfficialHoliday(d);
-      }).length;
-      groups.push({
-        id: currentGroup[0].id,
+  // Group saved vacation exceptions strictly across Sundays & Official Holidays (shared with CalendarPage)
+  const savedLeaveGroups = useMemo(() => {
+    if (savedVacationsInYear.length === 0) return [];
+    const blocks = groupVacationBlocks(savedVacationsInYear);
+    return blocks.map((block) => {
+      const sDate = parseISO(block.startDate);
+      const eDate = parseISO(block.endDate);
+      const blockExceptions = savedVacationsInYear.filter((ex) => block.dates.includes(ex.date));
+      return {
+        id: blockExceptions[0]?.id || block.startDate,
         startDate: sDate,
         endDate: eDate,
-        startDateStr: currentGroup[0].date,
-        endDateStr: currentGroup[currentGroup.length - 1].date,
-        dayCount: currentGroup.length,
-        deductibleDays: deductible,
+        startDateStr: block.startDate,
+        endDateStr: block.endDate,
+        dayCount: block.dates.length,
+        deductibleDays: block.daysSpent,
         period: getLeavePeriod(sDate),
-        exceptions: [...currentGroup],
-      });
-    }
-
-    return groups;
+        exceptions: blockExceptions,
+      };
+    });
   }, [savedVacationsInYear]);
 
   const showToast = (msg: string) => {
@@ -159,6 +132,17 @@ export const LeavePlannerPage: React.FC = () => {
   };
 
   const handleDeleteSavedGroup = async (group: SavedLeaveGroup) => {
+    const ok = await useAppStore.getState().requestConfirm({
+      title: 'İzin Bloğunu Kaldır',
+      subtitle: `${format(group.startDate, 'd MMMM', { locale: dateLocale })} – ${format(group.endDate, 'd MMMM yyyy', { locale: dateLocale })} • ${group.deductibleDays} gün yıllık izin`,
+      message: 'Bu işlem seçili izin günlerini takvimden siler ve normal vardiya düzeninizi geri getirir.',
+      confirmLabel: 'Evet, Kaldır',
+      cancelLabel: 'Vazgeç',
+      variant: 'danger',
+    });
+    if (!ok) {
+      return;
+    }
     try {
       await db.transaction('rw', db.exceptions, async () => {
         for (const ex of group.exceptions) {
@@ -190,7 +174,7 @@ export const LeavePlannerPage: React.FC = () => {
             initial={{ opacity: 0, y: -20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -20, scale: 0.95 }}
-            className="fixed top-[calc(0.75rem+var(--sat))] left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 px-4 py-2.5 rounded-2xl shadow-xl border border-slate-800 dark:border-slate-200 flex items-center space-x-2 text-xs sm:text-sm font-bold backdrop-blur-md"
+            className="fixed top-[calc(0.75rem+var(--sat))] left-1/2 -translate-x-1/2 z-50 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2.5 rounded-2xl shadow-xl border border-slate-800 dark:border-slate-200 flex items-center space-x-2 text-xs sm:text-sm font-bold"
           >
             <CheckCircle2 className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0" />
             <span>{toastMessage}</span>
@@ -282,7 +266,10 @@ export const LeavePlannerPage: React.FC = () => {
         </div>
       )}
 
-      <LeaveBalancesSummary />
+      <LeaveBalancesSummary
+        targetYear={selectedYear}
+        exceptions={exceptions ?? EMPTY_EXCEPTIONS}
+      />
 
       {/* Warning if no active shift pattern */}
       {!currentPattern && (
@@ -312,9 +299,14 @@ export const LeavePlannerPage: React.FC = () => {
 
       {/* Leave Planning Action Card - Cohesive App Theme */}
       <div className="relative overflow-hidden rounded-2xl bg-card border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 mb-4 shadow-2xs group">
-        {/* Subtle background ambient glow */}
-        <div className="pointer-events-none absolute -right-8 -top-8 w-36 h-36 rounded-full bg-primary-500/5 dark:bg-primary-500/10 blur-2xl" />
-        <div className="pointer-events-none absolute -left-8 -bottom-8 w-28 h-28 rounded-full bg-amber-500/5 dark:bg-amber-500/5 blur-2xl" />
+        {/* Subtle background ambient gradient (no GPU blur filter) */}
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(circle at 100% 0%, rgba(59, 130, 246, 0.08), transparent 45%), radial-gradient(circle at 0% 100%, rgba(245, 158, 11, 0.06), transparent 40%)',
+          }}
+        />
 
         <div className="relative flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3.5 sm:gap-4">
           <div className="flex items-start gap-3 sm:gap-3.5 max-w-xl">
@@ -446,7 +438,33 @@ export const LeavePlannerPage: React.FC = () => {
                           </p>
                         </div>
 
-                        <div className="flex items-center space-x-2 self-end sm:self-auto">
+                        <div className="flex items-center space-x-2 self-end sm:self-auto flex-wrap justify-end gap-y-1.5">
+                          <button
+                            onClick={async () => {
+                              try {
+                                const mode = await shareLeaveSummaryText({
+                                  title: `${selectedYear} Yıllık İzin Planı`,
+                                  startDateStr: grp.startDateStr,
+                                  endDateStr: grp.endDateStr,
+                                  daysSpent: grp.deductibleDays,
+                                  totalVacationDays: grp.dayCount,
+                                });
+                                showToast(
+                                  mode === 'share'
+                                    ? 'İzin özeti paylaşıldı.'
+                                    : 'İzin özeti panoya kopyalandı.'
+                                );
+                              } catch {
+                                showToast('Paylaşım iptal edildi.');
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900 text-xs font-bold flex items-center space-x-1 transition-all cursor-pointer"
+                            title="WhatsApp / Paylaş"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>Paylaş</span>
+                          </button>
+
                           <button
                             onClick={() => handleGoToCalendarDate(grp.startDate)}
                             className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-700/60 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center space-x-1 cursor-pointer transition-all shadow-2xs"

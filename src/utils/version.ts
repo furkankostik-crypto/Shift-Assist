@@ -1,4 +1,5 @@
 import { isAppStandalone, isAppleDevice, isIosSafari } from './pwa';
+import { isNativeApp, isNativeAndroid, REMOTE_WEB_ORIGIN } from './platform';
 
 export const APP_NAME = 'Shift Assist';
 export const APP_VERSION = '1.4.9';
@@ -16,6 +17,8 @@ export interface VersionInfo {
   buildDate?: string;
   minSupportedVersion?: string;
   features?: string[];
+  apkVersion?: string;
+  apkUrl?: string;
 }
 
 export const STORAGE_KEY_LAST_CHECK = 'shift_assist_last_update_check';
@@ -50,7 +53,18 @@ export async function fetchRemoteVersion(): Promise<VersionInfo | null> {
 
   try {
     const timestamp = Date.now();
-    const res = await fetch(`/version.json?_t=${timestamp}`, {
+    let url: string;
+    if (isNativeApp()) {
+      url = `${REMOTE_WEB_ORIGIN}/version.json?_t=${timestamp}`;
+    } else if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
+      return null;
+    } else {
+      const base = import.meta.env.BASE_URL || '/';
+      const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+      url = `${normalizedBase}version.json?_t=${timestamp}`;
+    }
+
+    const res = await fetch(url, {
       method: 'GET',
       cache: 'no-store',
       signal: controller.signal,
@@ -74,6 +88,7 @@ export async function fetchRemoteVersion(): Promise<VersionInfo | null> {
  * Trigger Service Worker update check if supported
  */
 export async function triggerServiceWorkerUpdate(): Promise<boolean> {
+  if (isNativeApp()) return false;
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return false;
   }
@@ -82,9 +97,7 @@ export async function triggerServiceWorkerUpdate(): Promise<boolean> {
     const registration = await navigator.serviceWorker.getRegistration();
     if (registration) {
       await registration.update();
-      if (registration.waiting || registration.installing) {
-        return true;
-      }
+      return Boolean(registration.waiting);
     }
     return false;
   } catch (err) {
@@ -104,25 +117,32 @@ export async function forceAppReload(): Promise<void> {
   const remoteReachable = (await fetchRemoteVersion()) !== null;
 
   try {
-    if ('serviceWorker' in navigator) {
+    if (!isNativeApp() && 'serviceWorker' in navigator) {
       const registration = await navigator.serviceWorker.getRegistration();
       if (registration) {
         if (remoteReachable) {
           await registration.update().catch(() => {});
         }
         if (registration.waiting) {
-          registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+          await new Promise<void>((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              navigator.serviceWorker.removeEventListener('controllerchange', finish);
+              resolve();
+            };
+            const timer = setTimeout(finish, 1500);
+            navigator.serviceWorker.addEventListener('controllerchange', finish, { once: true });
+            registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
+          });
         }
       }
     }
   } catch {}
 
-  if (remoteReachable) {
-    // Only use cache-busting query param if server is reachable; otherwise plain reload from Service Worker cache
-    window.location.reload();
-  } else {
-    window.location.reload();
-  }
+  window.location.reload();
 }
 
 /**
@@ -133,6 +153,14 @@ export function getRuntimeEnvironment(): {
   isStandalone: boolean;
   platform: string;
 } {
+  if (isNativeAndroid()) {
+    return {
+      modeLabel: 'Android Uygulaması (Native APK)',
+      isStandalone: true,
+      platform: 'Android (Native)',
+    };
+  }
+
   const isStandalone = isAppStandalone();
   const isApple = isAppleDevice();
   const isSafari = isIosSafari();

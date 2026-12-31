@@ -3,6 +3,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
+  --breakpoint-xs: 360px;
   --color-primary-50: #eff6ff;
   --color-primary-100: #dbeafe;
   --color-primary-200: #bfdbfe;
@@ -26,11 +27,11 @@
   --card-color: #ffffff; /* white */
   color-scheme: light;
 
-  /* Reliable Safe Area Inset variables for iOS Notch, Dynamic Island & Home Bar */
-  --sat: env(safe-area-inset-top, 0px);
-  --sab: env(safe-area-inset-bottom, 0px);
-  --sal: env(safe-area-inset-left, 0px);
-  --sar: env(safe-area-inset-right, 0px);
+  /* Safe Area Inset bridge for Android 10-17 edge-to-edge + iOS Notch/Dynamic Island */
+  --sat: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+  --sab: max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  --sal: max(var(--safe-area-inset-left, 0px), env(safe-area-inset-left, 0px));
+  --sar: max(var(--safe-area-inset-right, 0px), env(safe-area-inset-right, 0px));
 }
 
 .dark {
@@ -73,21 +74,44 @@ body {
 /* Base utility for fluid and invisible scrollbars */
 ::-webkit-scrollbar {
   width: 0px;
+  height: 0px;
   background: transparent;
+}
+
+.no-scrollbar,
+.scrollbar-none,
+.custom-scrollbar,
+.scrollbar-thin {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar,
+.custom-scrollbar::-webkit-scrollbar,
+.scrollbar-thin::-webkit-scrollbar {
+  width: 0px;
+  height: 0px;
+  display: none;
 }
 
 
 /* 144 Hz / High-FPS Hardware Acceleration & Compositing */
 .gpu-scroll-container {
-  transform: translateZ(0);
-  will-change: scroll-position;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
+  overscroll-behavior-y: none;
 }
 
-/* Rendering Containment for Week Rows (iOS Safari scroll-snap & repaint safe) */
+/* Rendering Containment for Week Rows */
 .contain-week-row {
-  contain: layout style;
+  contain: strict;
+}
+
+/* Disable costly backdrop-filter blur passes on native Android WebView */
+.native-android [class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 .contain-card-item {

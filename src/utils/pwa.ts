@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { hapticTap, hapticSuccess } from './haptics';
+import { isNativeApp } from './platform';
 
 export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -18,8 +19,15 @@ export interface PwaState {
 
 const STORAGE_KEY_INSTALLED = 'shift_assist_pwa_installed';
 
+// Detect Android user agent
+export function isAndroidUserAgent(): boolean {
+  if (typeof window === 'undefined') return false;
+  return /android/i.test(window.navigator.userAgent || '');
+}
+
 // Detect whether running in standalone / PWA mode
 export function isAppStandalone(): boolean {
+  if (isNativeApp()) return true;
   if (typeof window === 'undefined') return false;
 
   const isStandaloneMedia =
@@ -98,6 +106,14 @@ function notifyListeners() {
 }
 
 function updateState(partial: Partial<PwaState>) {
+  let changed = false;
+  for (const key of Object.keys(partial) as (keyof PwaState)[]) {
+    if (currentState[key] !== partial[key]) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return;
   currentState = { ...currentState, ...partial };
   notifyListeners();
 }
@@ -108,6 +124,15 @@ let isInitialized = false;
 export function initPwaListeners() {
   if (isInitialized || typeof window === 'undefined') return;
   isInitialized = true;
+
+  if (isNativeApp()) {
+    updateState({
+      isStandalone: true,
+      isInstalled: true,
+      canInstallAndroid: false,
+    });
+    return;
+  }
 
   // Re-check initial state
   const standalone = isAppStandalone();
@@ -161,7 +186,7 @@ export function initPwaListeners() {
     } catch {}
     updateState({
       isInstalled: true,
-      isStandalone: true,
+      isStandalone: isAppStandalone(),
       canInstallAndroid: false,
     });
     hapticSuccess();
@@ -224,20 +249,39 @@ export function getPwaState(): PwaState {
   return currentState;
 }
 
+const NATIVE_PWA_SNAPSHOT = {
+  isStandalone: true,
+  isInstalled: true,
+  canInstallAndroid: false,
+  isApple: false,
+  isIosSafari: false,
+  isInAppBrowser: false,
+  isInstallGuideOpen: false,
+  openGuide: openPwaInstallGuide,
+  closeGuide: closePwaInstallGuide,
+  promptInstall: promptPwaInstall,
+};
+
 // React Hook
 export function usePwa() {
-  const [state, setState] = useState<PwaState>(currentState);
+  const native = isNativeApp();
+  const [state, setState] = useState<PwaState>(() => (native ? NATIVE_PWA_SNAPSHOT : currentState));
 
   useEffect(() => {
+    if (native) return;
     initPwaListeners();
-    setState(currentState);
+    setState((prev) => (prev === currentState ? prev : currentState));
 
     const handleChange = () => setState(currentState);
     listeners.add(handleChange);
     return () => {
       listeners.delete(handleChange);
     };
-  }, []);
+  }, [native]);
+
+  if (native) {
+    return NATIVE_PWA_SNAPSHOT;
+  }
 
   return {
     ...state,

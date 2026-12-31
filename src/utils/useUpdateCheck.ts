@@ -8,6 +8,7 @@ import {
   forceAppReload,
   CURRENT_RELEASE_HIGHLIGHTS,
 } from './version';
+import { isNativeAndroid, APK_DOWNLOAD_URL, REMOTE_WEB_ORIGIN } from './platform';
 
 export type UpdateStatus =
   | 'idle'
@@ -36,6 +37,7 @@ let globalStatus: UpdateStatus = 'idle';
 let globalLatestVersion: string = APP_VERSION;
 let globalNewFeatures: string[] = CURRENT_RELEASE_HIGHLIGHTS;
 let globalErrorMessage: string | null = null;
+let globalApkUrl: string | null = null;
 let globalLastCheckedTime: number | null = (() => {
   if (typeof window !== 'undefined') {
     try {
@@ -60,6 +62,16 @@ export function notifyUpdateAvailable(newVersion?: string) {
   notify();
 }
 
+// Register a single global online listener instead of per-component listeners
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    if (globalStatus === 'offline') {
+      globalStatus = 'idle';
+      notify();
+    }
+  });
+}
+
 export function useUpdateCheck(): UpdateCheckResult {
   const [, setTick] = useState(0);
 
@@ -82,8 +94,10 @@ export function useUpdateCheck(): UpdateCheckResult {
     const delayPromise = manual ? new Promise((r) => setTimeout(r, 650)) : Promise.resolve();
 
     try {
-      // 1. Check Service Worker for updates
-      const swHasUpdate = await triggerServiceWorkerUpdate();
+      const isAndroidNative = isNativeAndroid();
+
+      // 1. Check Service Worker for updates (skip on native Android)
+      const swHasUpdate = isAndroidNative ? false : await triggerServiceWorkerUpdate();
 
       // 2. Fetch remote version.json (also acts as real connectivity check on mobile data-saver modes)
       const remoteInfo = await fetchRemoteVersion();
@@ -111,18 +125,34 @@ export function useUpdateCheck(): UpdateCheckResult {
       let isNewerAvailable = false;
       let targetVersion = APP_VERSION;
 
-      if (remoteInfo?.version) {
-        targetVersion = remoteInfo.version;
-        if (compareVersions(remoteInfo.version, APP_VERSION) > 0) {
-          isNewerAvailable = true;
-          if (remoteInfo.features && remoteInfo.features.length > 0) {
-            globalNewFeatures = remoteInfo.features;
+      if (isAndroidNative) {
+        if (remoteInfo?.apkUrl) {
+          globalApkUrl = remoteInfo.apkUrl;
+        }
+        const remoteApkVersion = remoteInfo?.apkVersion || remoteInfo?.version;
+        if (remoteApkVersion) {
+          targetVersion = remoteApkVersion;
+          if (compareVersions(remoteApkVersion, APP_VERSION) > 0) {
+            isNewerAvailable = true;
+            if (remoteInfo.features && remoteInfo.features.length > 0) {
+              globalNewFeatures = remoteInfo.features;
+            }
           }
         }
-      }
+      } else {
+        if (remoteInfo?.version) {
+          targetVersion = remoteInfo.version;
+          if (compareVersions(remoteInfo.version, APP_VERSION) > 0) {
+            isNewerAvailable = true;
+            if (remoteInfo.features && remoteInfo.features.length > 0) {
+              globalNewFeatures = remoteInfo.features;
+            }
+          }
+        }
 
-      if (swHasUpdate) {
-        isNewerAvailable = true;
+        if (swHasUpdate) {
+          isNewerAvailable = true;
+        }
       }
 
       globalLatestVersion = targetVersion;
@@ -142,22 +172,13 @@ export function useUpdateCheck(): UpdateCheckResult {
   }, []);
 
   const applyUpdate = useCallback(async () => {
+    if (isNativeAndroid()) {
+      const rawUrl = globalApkUrl || APK_DOWNLOAD_URL;
+      const url = rawUrl.startsWith('/') ? `${REMOTE_WEB_ORIGIN}${rawUrl}` : rawUrl;
+      window.open(url, '_blank');
+      return;
+    }
     await forceAppReload();
-  }, []);
-
-  // Listen for SW waiting/installed messages if virtual:pwa-register fires them
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const handleOnline = () => {
-      if (globalStatus === 'offline') {
-        globalStatus = 'idle';
-        notify();
-      }
-    };
-
-    window.addEventListener('online', handleOnline);
-    return () => window.removeEventListener('online', handleOnline);
   }, []);
 
   return {

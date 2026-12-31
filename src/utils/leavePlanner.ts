@@ -414,31 +414,35 @@ export function generateLeaveOpportunities(
 
   const workBlocks: WorkBlock[] = [];
   let currentBlock: Date[] = [];
+  const scanDays = eachDayOfInterval({
+    start: subDays(yearStart, 7),
+    end: addDays(yearEnd, 7),
+  });
 
-  for (const day of allDaysInYear) {
+  const pushBlockIfInYear = (days: Date[]) => {
+    if (days.length === 0) return;
+    const blockStart = days[0];
+    const blockEnd = days[days.length - 1];
+    if (blockStart.getFullYear() === year || blockEnd.getFullYear() === year) {
+      workBlocks.push({
+        startDate: blockStart,
+        endDate: blockEnd,
+        days: [...days],
+        length: days.length,
+      });
+    }
+  };
+
+  for (const day of scanDays) {
     const shift = getShiftForDate(day, pattern, patternStartDate);
     if (shift && shift.type === 'WORK') {
       currentBlock.push(day);
     } else {
-      if (currentBlock.length > 0) {
-        workBlocks.push({
-          startDate: currentBlock[0],
-          endDate: currentBlock[currentBlock.length - 1],
-          days: [...currentBlock],
-          length: currentBlock.length,
-        });
-        currentBlock = [];
-      }
+      pushBlockIfInYear(currentBlock);
+      currentBlock = [];
     }
   }
-  if (currentBlock.length > 0) {
-    workBlocks.push({
-      startDate: currentBlock[0],
-      endDate: currentBlock[currentBlock.length - 1],
-      days: [...currentBlock],
-      length: currentBlock.length,
-    });
-  }
+  pushBlockIfInYear(currentBlock);
 
   const opportunities: LeaveOpportunity[] = [];
   const processedKeys = new Set<string>();
@@ -773,13 +777,24 @@ export function calculateCustomLeavePlan(
   const efficiencyMultiplier =
     leaveDaysSpent > 0 ? Number((totalVacationDays / leaveDaysSpent).toFixed(1)) : totalVacationDays;
 
-  // Approximate shift blocks count in selected range
+  // Count distinct contiguous shift work blocks in effective range
   let shiftCount = 1;
-  if (pattern && pattern.cycleLength > 0) {
-    const totalSelectedDays = Math.round((endDate.getTime() - startDate.getTime()) / 86400000) + 1;
-    if (totalSelectedDays > pattern.cycleLength) {
-      shiftCount = Math.round(totalSelectedDays / pattern.cycleLength) + 1;
+  if (pattern) {
+    let workBlockCount = 0;
+    let inWorkBlock = false;
+    for (const bDay of breakdown) {
+      if (bDay.date >= effectiveStart && bDay.date <= effectiveEnd) {
+        if (bDay.isShiftWork) {
+          if (!inWorkBlock) {
+            workBlockCount++;
+            inWorkBlock = true;
+          }
+        } else {
+          inWorkBlock = false;
+        }
+      }
     }
+    shiftCount = Math.max(1, workBlockCount);
   }
 
   const startPeriod = getLeavePeriod(startDate);
@@ -810,10 +825,10 @@ export function calculateCustomLeavePlan(
     summerWarning,
     hasBoundaryAdjustment: adjusted,
     shiftCount,
-    formalStartDate: startDate,
-    formalEndDate: endDate,
-    formalStartDateStr: formatToFullDateFast(startDate),
-    formalEndDateStr: formatToFullDateFast(endDate),
+    formalStartDate: effectiveStart,
+    formalEndDate: effectiveEnd,
+    formalStartDateStr: formatToFullDateFast(effectiveStart),
+    formalEndDateStr: formatToFullDateFast(effectiveEnd),
     suggestedStartDate,
     suggestedEndDate,
     suggestedStartDateStr,
@@ -830,14 +845,17 @@ export function calculateCustomLeavePlan(
 }
 
 /**
- * Writes the annual leave days into Dexie db.exceptions as VACATION
+ * Writes deductible annual leave days into Dexie db.exceptions as VACATION
  */
 export async function applyLeaveOpportunityToCalendar(
   opportunity: LeaveOpportunity
 ): Promise<void> {
-  const leaveDays = opportunity.breakdown.filter((d) => {
-    return d.date >= opportunity.formalStartDate && d.date <= opportunity.formalEndDate;
-  });
+  const leaveDays = opportunity.breakdown.filter(
+    (d) =>
+      d.date >= opportunity.formalStartDate &&
+      d.date <= opportunity.formalEndDate &&
+      d.isLeaveDeductible
+  );
 
   const shiftTypes = await db.shiftTypes.toArray();
   const vacationSt = shiftTypes.find(
@@ -848,10 +866,7 @@ export async function applyLeaveOpportunityToCalendar(
 
   await db.transaction('rw', db.exceptions, async () => {
     for (const d of leaveDays) {
-      const existing = await db.exceptions.where('date').equals(d.dateStr).first();
-      if (existing) {
-        await db.exceptions.delete(existing.id);
-      }
+      await db.exceptions.where('date').equals(d.dateStr).delete();
       await db.exceptions.add({
         id: crypto.randomUUID(),
         date: d.dateStr,
@@ -865,7 +880,7 @@ export async function applyLeaveOpportunityToCalendar(
 }
 
 /**
- * Removes the annual leave exceptions from Dexie db.exceptions
+ * Removes all annual leave exceptions in the opportunity range from Dexie db.exceptions
  */
 export async function removeLeaveOpportunityFromCalendar(
   opportunity: LeaveOpportunity
@@ -877,11 +892,86 @@ export async function removeLeaveOpportunityFromCalendar(
 
   await db.transaction('rw', db.exceptions, async () => {
     for (const dateStr of dateStrs) {
-      const existing = await db.exceptions.where('date').equals(dateStr).first();
-      if (existing && existing.type === 'VACATION') {
-        await db.exceptions.delete(existing.id);
-      }
+      await db.exceptions
+        .where('date')
+        .equals(dateStr)
+        .filter((e) => e.type === 'VACATION')
+        .delete();
     }
   });
   triggerAutoSync();
+}
+
+export interface VacationBlock {
+  startDate: string;
+  endDate: string;
+  dates: string[];
+  daysSpent: number;
+}
+
+/**
+ * Groups VACATION exceptions into contiguous blocks, bridging across Sundays
+ * and Official Holidays without merging across regular workdays.
+ */
+export function groupVacationBlocks(exceptions: ShiftException[]): VacationBlock[] {
+  const byDate = new Map<string, ShiftException>();
+  for (const ex of exceptions) {
+    if (ex.type === 'VACATION') {
+      byDate.set(ex.date, ex);
+    }
+  }
+  const sortedDates = Array.from(byDate.keys()).sort();
+  if (sortedDates.length === 0) return [];
+
+  const parseYMD = (dateStr: string): Date => {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  };
+  const isBridgeDay = (date: Date): boolean => isSunday(date) || isOfficialHoliday(date);
+  const isOnlyBridgeBetween = (prevStr: string, nextStr: string): boolean => {
+    let curr = addDays(parseYMD(prevStr), 1);
+    const target = parseYMD(nextStr);
+    while (curr < target) {
+      if (!isBridgeDay(curr)) return false;
+      curr = addDays(curr, 1);
+    }
+    return true;
+  };
+  const calcDaysSpent = (dates: string[]): number => {
+    let sum = 0;
+    for (const ds of dates) {
+      if (!isBridgeDay(parseYMD(ds))) {
+        sum += byDate.get(ds)?.weight || 1;
+      }
+    }
+    return sum;
+  };
+
+  const blocks: VacationBlock[] = [];
+  let currentDates: string[] = [sortedDates[0]];
+
+  for (let i = 1; i < sortedDates.length; i++) {
+    const prevStr = currentDates[currentDates.length - 1];
+    const nextStr = sortedDates[i];
+    if (isOnlyBridgeBetween(prevStr, nextStr)) {
+      currentDates.push(nextStr);
+    } else {
+      blocks.push({
+        startDate: currentDates[0],
+        endDate: currentDates[currentDates.length - 1],
+        dates: currentDates,
+        daysSpent: calcDaysSpent(currentDates),
+      });
+      currentDates = [nextStr];
+    }
+  }
+
+  blocks.push({
+    startDate: currentDates[0],
+    endDate: currentDates[currentDates.length - 1],
+    dates: currentDates,
+    daysSpent: calcDaysSpent(currentDates),
+  });
+
+  return blocks;
 }

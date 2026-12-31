@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Shift Assist</string>
+    <string name="title_activity_main">Shift Assist</string>
+    <string name="package_name">com.shiftassist.vardiya</string>
+    <string name="custom_url_scheme">com.shiftassist.vardiya</string>
+</resources>

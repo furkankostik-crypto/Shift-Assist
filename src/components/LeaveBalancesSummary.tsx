@@ -1,5 +1,7 @@
+import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../db/db';
+import { useShallow } from 'zustand/react/shallow';
+import { db, type ShiftException } from '../db/db';
 import { useAppStore } from '../store/useAppStore';
 import { calculateLeaveBalances } from '../utils/leaveBalances';
 import { CalendarCheck, Palmtree, Info } from 'lucide-react';
@@ -7,18 +9,47 @@ import { format } from 'date-fns';
 import { tr } from 'date-fns/locale';
 import { Link } from 'react-router-dom';
 
-export function LeaveBalancesSummary() {
-  const exceptions = useLiveQuery(() => db.exceptions.toArray()) || [];
-  const { employmentStartDate, annualLeaveEntitlement } = useAppStore();
+const EMPTY_EXCEPTIONS: ShiftException[] = [];
 
-  const balances = calculateLeaveBalances(exceptions, employmentStartDate, annualLeaveEntitlement);
+interface LeaveBalancesSummaryProps {
+  targetYear?: number;
+  exceptions?: ShiftException[];
+}
+
+export function LeaveBalancesSummary({
+  targetYear,
+  exceptions: propExceptions,
+}: LeaveBalancesSummaryProps = {}) {
+  const hasPropExceptions = propExceptions !== undefined;
+  const liveExceptions = useLiveQuery(
+    () => (hasPropExceptions ? EMPTY_EXCEPTIONS : db.exceptions.toArray()),
+    [hasPropExceptions]
+  );
+  const exceptions = propExceptions ?? liveExceptions ?? EMPTY_EXCEPTIONS;
+  const { employmentStartDate, annualLeaveEntitlement } = useAppStore(
+    useShallow((s) => ({
+      employmentStartDate: s.employmentStartDate,
+      annualLeaveEntitlement: s.annualLeaveEntitlement,
+    }))
+  );
+
+  const balances = useMemo(
+    () =>
+      calculateLeaveBalances(
+        exceptions,
+        employmentStartDate,
+        annualLeaveEntitlement,
+        targetYear
+      ),
+    [exceptions, employmentStartDate, annualLeaveEntitlement, targetYear]
+  );
 
   return (
     <div className="bg-card border border-slate-200/80 dark:border-slate-800 rounded-xl px-2.5 py-1.5 mb-2.5 shadow-2xs flex flex-col gap-1 text-xs animate-in fade-in">
       {/* Balances */}
-      <div className="flex items-center justify-between gap-2 sm:gap-4 flex-1 min-w-0">
+      <div className="grid grid-cols-2 gap-2 flex-1 min-w-0">
         {/* Mazeret */}
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 min-w-0 pr-1 border-r border-slate-200 dark:border-slate-700/60">
           <div className="w-5 h-5 rounded-md bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
             <CalendarCheck className="w-3 h-3" />
           </div>
@@ -27,13 +58,11 @@ export function LeaveBalancesSummary() {
             <span className="text-xs font-black text-slate-900 dark:text-slate-100 leading-none">{balances.remainingExcuse}</span>
             <span className="text-[10px] font-semibold text-slate-400 leading-none">/7 Hak</span>
           </div>
-          <span className="text-[10px] text-slate-400 font-medium">({balances.usedExcuse} kul.)</span>
+          <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">({balances.usedExcuse} kul.)</span>
         </div>
 
-        <div className="w-px h-3.5 bg-slate-200 dark:bg-slate-700/60 shrink-0" />
-
         {/* Senelik */}
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 min-w-0">
           <div className="w-5 h-5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
             <Palmtree className="w-3 h-3" />
           </div>
@@ -42,7 +71,7 @@ export function LeaveBalancesSummary() {
             <span className="text-xs font-black text-slate-900 dark:text-slate-100 leading-none">{balances.remainingVacation}</span>
             <span className="text-[10px] font-semibold text-slate-400 leading-none">/{annualLeaveEntitlement} Gün</span>
           </div>
-          <span className="text-[10px] text-slate-400 font-medium">({balances.usedVacation} kul.)</span>
+          <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">({balances.usedVacation} kul.)</span>
         </div>
       </div>
 

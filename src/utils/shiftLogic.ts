@@ -26,11 +26,19 @@ function getNormalizedPatternDays(pattern: ShiftPattern): ShiftDay[] {
   return days;
 }
 
-function getStartMidnightTimestamp(startDateStr: string): number {
+function getStartMidnightTimestamp(startDateStr: string): number | null {
+  if (!startDateStr) return null;
   let cached = startDateTimestampCache.get(startDateStr);
   if (cached === undefined) {
-    const [year, month, day] = startDateStr.split('-').map(Number);
-    cached = new Date(year, month - 1, day).getTime();
+    const parts = startDateStr.slice(0, 10).split('-');
+    if (parts.length !== 3) return null;
+    const year = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10);
+    const day = parseInt(parts[2], 10);
+    if (isNaN(year) || isNaN(month) || isNaN(day) || month < 1 || month > 12 || day < 1 || day > 31) {
+      return null;
+    }
+    cached = Date.UTC(year, month - 1, day);
     startDateTimestampCache.set(startDateStr, cached);
   }
   return cached;
@@ -48,11 +56,13 @@ export function getShiftForDate(
   if (!pattern || !pattern.days || pattern.days.length === 0) return null;
 
   const startTimestamp = getStartMidnightTimestamp(patternStartDateStr);
-  const targetTimestamp = new Date(
+  if (startTimestamp === null) return null;
+
+  const targetTimestamp = Date.UTC(
     targetDate.getFullYear(),
     targetDate.getMonth(),
     targetDate.getDate()
-  ).getTime();
+  );
 
   const diffDays = Math.round((targetTimestamp - startTimestamp) / MILLISECONDS_IN_DAY);
 
@@ -105,6 +115,67 @@ export function resolveShiftDayWithTypes(
     endTime: matchedType.endTime !== undefined ? matchedType.endTime : shiftDay.endTime,
     type: matchedType.type || shiftDay.type,
   };
+}
+
+/**
+ * Resolves an entire normalized pattern cycle once with an O(1) lowercase-name lookup map.
+ * Returned ShiftDay references stay stable for memoized calendar rows.
+ */
+export function resolvePatternCycle(
+  pattern: ShiftPattern | null | undefined,
+  shiftTypesMap?: Map<string, ShiftType> | null
+): ShiftDay[] {
+  if (!pattern || !pattern.days || pattern.days.length === 0) return [];
+  const normalizedDays = getNormalizedPatternDays(pattern);
+  if (!shiftTypesMap || shiftTypesMap.size === 0) return normalizedDays;
+
+  const byLowerName = new Map<string, ShiftType>();
+  for (const st of shiftTypesMap.values()) {
+    if (st.name) {
+      const lower = st.name.trim().toLowerCase();
+      if (!byLowerName.has(lower)) {
+        byLowerName.set(lower, st);
+      }
+    }
+  }
+
+  return normalizedDays.map((shiftDay) => {
+    if (!shiftDay) return shiftDay;
+    let matchedType: ShiftType | undefined;
+    if (shiftDay.shiftTypeId) {
+      matchedType = shiftTypesMap.get(shiftDay.shiftTypeId);
+    }
+    if (!matchedType && shiftDay.name) {
+      matchedType = byLowerName.get(shiftDay.name.trim().toLowerCase());
+    }
+    if (!matchedType) return shiftDay;
+    return {
+      ...shiftDay,
+      name: matchedType.name || shiftDay.name,
+      color: matchedType.color || shiftDay.color,
+      icon: matchedType.icon || shiftDay.icon,
+      startTime: matchedType.startTime !== undefined ? matchedType.startTime : shiftDay.startTime,
+      endTime: matchedType.endTime !== undefined ? matchedType.endTime : shiftDay.endTime,
+      type: matchedType.type || shiftDay.type,
+    };
+  });
+}
+
+/**
+ * Zero-allocation O(1) shift lookup returning a stable object reference from resolvedCycle.
+ */
+export function getShiftForUtcDay(
+  targetUtcMs: number,
+  resolvedCycle: ShiftDay[],
+  startUtcMs: number
+): ShiftDay | null {
+  const cycleLength = resolvedCycle.length;
+  if (cycleLength === 0 || !Number.isFinite(targetUtcMs) || !Number.isFinite(startUtcMs)) {
+    return null;
+  }
+  const diffDays = Math.round((targetUtcMs - startUtcMs) / MILLISECONDS_IN_DAY);
+  const cycleIndex = ((diffDays % cycleLength) + cycleLength) % cycleLength;
+  return resolvedCycle[cycleIndex] || null;
 }
 
 

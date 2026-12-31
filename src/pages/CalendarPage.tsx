@@ -1,17 +1,16 @@
-import React, { useState, useMemo, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
+import React, { Suspense, useState, useMemo, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   format,
   addMonths,
-  addDays,
   startOfMonth,
   endOfMonth,
   startOfWeek,
   endOfWeek,
   eachDayOfInterval,
   isSameMonth,
-  isSameDay,
   parseISO,
   isSunday,
 } from 'date-fns';
@@ -35,6 +34,9 @@ import {
   ChevronRight,
   ChevronDown,
   Users,
+  Share2,
+  AlarmClock,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAppStore, type HolidayHighlight } from '../store/useAppStore';
@@ -45,26 +47,45 @@ import {
   hapticWarning,
 } from '../utils/haptics';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, type ShiftException, type ShiftDay, type ShiftType } from '../db/db';
-import { getShiftForDate, resolveShiftDayWithTypes } from '../utils/shiftLogic';
+import { db, putExceptionByDate, type ShiftException, type ShiftDay, type ShiftType } from '../db/db';
+import { resolvePatternCycle, getShiftForUtcDay } from '../utils/shiftLogic';
 import {
-  getHolidayDetail,
+  getHolidayDetailByDateStr,
   getHolidayBadgeColors,
   formatToFullDateFast,
   type HolidayDetail,
   type HolidayBadgeColors,
 } from '../utils/holidays';
 import {
+  getRowTop,
+  getRowHeight,
+  dateStrToWeekIdx,
+  computeVirtualWindow,
+  parseDateStrUtcMs,
+  MS_PER_DAY,
+  MS_PER_WEEK,
+} from '../utils/calendarVirtualGrid';
+import {
   applyLeaveOpportunityToCalendar,
+  groupVacationBlocks,
   isOfficialHoliday,
   findPrecedingOffDays,
   findSucceedingOffDays,
 } from '../utils/leavePlanner';
 import { getShiftIconComponent, ShiftIcon } from '../utils/shiftIcons';
 import { type CalendarThemeId, type ShiftDisplayMode } from '../utils/calendarThemes';
-import { CalendarThemeModal } from '../components/CalendarThemeModal';
-import { QuickTeamSelectorSheet } from '../components/QuickTeamSelectorSheet';
+import { useModalKeyboard } from '../utils/backButton';
+import { computeAlarmTime, triggerShiftAlarm } from '../utils/shiftAlarm';
+import { generateMonthlySchedulePng, type ShareMonthCell } from '../utils/shareSchedule';
+import { shareOrDownloadFile } from '../services/nativeBridge';
 import { triggerAutoSync } from '../services/syncService';
+
+const CalendarThemeModal = React.lazy(() =>
+  import('../components/CalendarThemeModal').then((m) => ({ default: m.CalendarThemeModal }))
+);
+const QuickTeamSelectorSheet = React.lazy(() =>
+  import('../components/QuickTeamSelectorSheet').then((m) => ({ default: m.QuickTeamSelectorSheet }))
+);
 
 export type LeaveDayRole =
   | 'LEAVE'
@@ -148,45 +169,12 @@ const LeaveFrameOverlay: React.FC<{
           ? `inset 0 0 8px ${vacationColor}55`
           : `inset 0 0 4px ${vacationColor}35`,
       }}
-      className={`absolute inset-0 pointer-events-none z-20 transition-all border-2 ${
+      className={`absolute inset-0 pointer-events-none z-20 border-2 ${
         visual.isRowStart ? 'border-l-3 sm:border-l-4 rounded-l-xs' : 'border-l-0'
       } ${
         visual.isRowEnd ? 'border-r-3 sm:border-r-4 rounded-r-xs' : 'border-r-0'
       } border-t-2 border-b-2`}
-    >
-      {/* Corner Badges ONLY on true start and end days */}
-      {visual.isVacationStart ? (
-        <span
-          style={{ backgroundColor: vacationColor }}
-          className="absolute -top-1.5 left-0.5 px-1 py-0.2 rounded-xs text-slate-950 font-black text-[7px] sm:text-[7.5px] leading-tight tracking-tight shadow-2xs uppercase"
-        >
-          Tatil Başı
-        </span>
-      ) : visual.isFormalStart ? (
-        <span
-          style={{ backgroundColor: vacationColor }}
-          className="absolute -top-1.5 left-0.5 px-1 py-0.2 rounded-xs text-slate-950 font-black text-[7px] sm:text-[7.5px] leading-tight tracking-tight shadow-2xs uppercase"
-        >
-          İzin Başla
-        </span>
-      ) : null}
-
-      {visual.isVacationEnd ? (
-        <span
-          style={{ backgroundColor: vacationColor }}
-          className="absolute -bottom-1.5 right-0.5 px-1 py-0.2 rounded-xs text-slate-950 font-black text-[7px] sm:text-[7.5px] leading-tight tracking-tight shadow-2xs uppercase"
-        >
-          Tatil Sonu
-        </span>
-      ) : visual.isFormalEnd ? (
-        <span
-          style={{ backgroundColor: vacationColor }}
-          className="absolute -bottom-1.5 right-0.5 px-1 py-0.2 rounded-xs text-slate-950 font-black text-[7px] sm:text-[7.5px] leading-tight tracking-tight shadow-2xs uppercase"
-        >
-          İzin Bitiş
-        </span>
-      ) : null}
-    </div>
+    />
   );
 };
 
@@ -194,7 +182,6 @@ const LeaveFrameOverlay: React.FC<{
 // DayCell Component: Ultra-fast individual day renderer with leave frame
 // ---------------------------------------------------------------------------
 interface DayCellProps {
-  day: Date;
   dayStr: string;
   dayNumber: string;
   isSelected: boolean;
@@ -218,7 +205,6 @@ interface DayCellProps {
   customHolidayIcon: string;
   customHolidayName: string;
   isLoading?: boolean;
-  onSelectDate: (date: Date) => void;
 }
 
 const areDayCellPropsEqual = (prev: DayCellProps, next: DayCellProps): boolean => {
@@ -252,14 +238,13 @@ const areDayCellPropsEqual = (prev: DayCellProps, next: DayCellProps): boolean =
     prev.leaveVisual?.isFormalStart === next.leaveVisual?.isFormalStart &&
     prev.leaveVisual?.isFormalEnd === next.leaveVisual?.isFormalEnd &&
     prev.leaveVisual?.isRowStart === next.leaveVisual?.isRowStart &&
-    prev.leaveVisual?.isRowEnd === next.leaveVisual?.isRowEnd &&
-    prev.onSelectDate === next.onSelectDate
+    prev.leaveVisual?.isRowEnd === next.leaveVisual?.isRowEnd
   );
 };
 
 const DayCell = React.memo(
   ({
-    day,
+    dayStr,
     dayNumber,
     isSelected,
     isToday,
@@ -282,9 +267,7 @@ const DayCell = React.memo(
     customHolidayIcon,
     customHolidayName,
     isLoading = false,
-    onSelectDate,
   }: DayCellProps) => {
-    const dayStr = format(day, 'yyyy-MM-dd');
     const isHoliday = Boolean(holidayDetail);
     const isDirectVacation = exception?.type === 'VACATION';
 
@@ -306,26 +289,36 @@ const DayCell = React.memo(
     const shiftColor = baseDisplayColor || (isRestShift ? '#10b981' : undefined);
 
     const highlightColor = isHolidaySchool ? '#0284c7' : '#e11d48';
+    const effectiveHolidayColor =
+      holidayDetail?.isOfficial === false
+        ? holidayColors?.accentColor || '#9333ea'
+        : customHolidayColor || holidayColors?.accentColor || '#e11d48';
     const hasShift = Boolean(shiftColor) || hasLeaveVisual;
     const cellBg = isVacation
       ? customVacationColor
-      : shiftColor || (isHoliday ? customHolidayColor || holidayColors?.accentColor || '#e11d48' : undefined);
+      : shiftColor || (isHoliday ? effectiveHolidayColor : undefined);
 
     const shiftIconName = isVacation
       ? customVacationIcon
+      : exception?.type === 'SICK'
+      ? 'HeartPulse'
+      : exception?.type === 'EXCUSE'
+      ? 'CalendarCheck'
+      : exception?.type === 'DUTY'
+      ? shiftDay?.icon || 'Briefcase'
+      : exception?.type === 'OTHER'
+      ? 'Sparkles'
       : shiftDay?.icon;
 
     const activeShiftName = isVacation
-      ? leaveVisual?.role === 'PRECEDING_OFF'
-        ? 'Tatil Başı Off'
-        : leaveVisual?.role === 'SUCCEEDING_OFF'
-        ? 'Tatil Sonu Off'
+      ? leaveVisual?.role === 'PRECEDING_OFF' || leaveVisual?.role === 'SUCCEEDING_OFF'
+        ? 'Off'
         : leaveVisual?.role === 'SUNDAY'
-        ? 'Pazar Tatili'
+        ? 'Pazar'
         : leaveVisual?.role === 'HOLIDAY'
-        ? 'Resmi Tatil'
+        ? 'Tatil'
         : isLeavePreview
-        ? 'İzin Önizleme'
+        ? 'İzin'
         : customVacationName
       : exception?.name || shiftDay?.name;
 
@@ -339,20 +332,107 @@ const DayCell = React.memo(
         }`
       : undefined;
 
-    const handleClick = useCallback(() => {
-      hapticTap();
-      onSelectDate(day);
-    }, [day, onSelectDate]);
+    // Universal bottom micro-pill for holidays/special days (and user exceptions when text is hidden)
+    const bottomSpecialLabel = !isLoading
+      ? holidayDetail?.shortName ||
+        (!isVacation && exception && (shiftDisplayMode === 'none' || shiftDisplayMode === 'icon')
+          ? exception.name
+          : null)
+      : null;
+    const bottomSpecialColor = isHoliday
+      ? effectiveHolidayColor
+      : exception?.color || effectiveHolidayColor;
+    const hasBottomStrip = Boolean(bottomSpecialLabel && hasShift);
 
-    const handleKeyDown = useCallback(
-      (e: React.KeyboardEvent) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          handleClick();
+    const renderTopRightBadges = (isSeamlessTheme: boolean, showShiftDotFallback = false) => {
+      if (isLoading) return null;
+
+      const hasAnySpecialBadge = isHoliday || isVacation || Boolean(exception);
+      if (!hasAnySpecialBadge) {
+        if (showShiftDotFallback && hasShift) {
+          return (
+            <div
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{ backgroundColor: shiftColor }}
+            />
+          );
         }
-      },
-      [handleClick]
-    );
+        return null;
+      }
+
+      return (
+        <div className="flex items-center gap-0.5 shrink-0">
+          {isHoliday && (
+            <span
+              className={`w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0 ${
+                isSeamlessTheme
+                  ? hasShift
+                    ? 'bg-black/35 text-white ring-1 ring-white/40'
+                    : 'bg-white text-rose-600 ring-1 ring-black/10'
+                  : 'text-white'
+              }`}
+              style={!isSeamlessTheme ? { backgroundColor: effectiveHolidayColor } : undefined}
+              title={holidayTooltip}
+            >
+              <ShiftIcon icon={customHolidayIcon} className="w-2 h-2 shrink-0" />
+            </span>
+          )}
+          {isVacation ? (
+            <span
+              className={`w-3 h-3 rounded-full flex items-center justify-center shrink-0 ${
+                isSeamlessTheme ? 'bg-white/90 text-amber-600' : 'text-white'
+              }`}
+              style={!isSeamlessTheme ? { backgroundColor: customVacationColor } : undefined}
+              title={isLeavePreview ? 'İzin Önizleme' : customVacationName}
+            >
+              <ShiftIcon icon={customVacationIcon} className="w-2 h-2 shrink-0" />
+            </span>
+          ) : exception ? (
+            <span
+              className={`w-3 h-3 rounded-full flex items-center justify-center shrink-0 ${
+                isSeamlessTheme ? 'bg-black/35 text-white ring-1 ring-white/40' : 'text-white'
+              }`}
+              style={!isSeamlessTheme ? { backgroundColor: exception.color } : undefined}
+              title={exception.name}
+            >
+              <ShiftIcon icon={shiftIconName} className="w-2 h-2 shrink-0" />
+            </span>
+          ) : null}
+        </div>
+      );
+    };
+
+    const renderBottomSpecialStrip = (isSeamlessTheme: boolean, isCompactBar = false) => {
+      if (!hasBottomStrip || !bottomSpecialLabel) return null;
+
+      return (
+        <div
+          className={`absolute bottom-1 ${
+            isCompactBar ? 'left-1.5 right-0.5' : 'left-0.5 right-0.5'
+          } z-10 pointer-events-none flex justify-center`}
+        >
+          {isSeamlessTheme ? (
+            <span
+              className="px-1 py-[1.5px] rounded-[4px] bg-black/55 text-white ring-1 ring-white/30 font-extrabold text-[8.5px] sm:text-[9.5px] leading-tight truncate max-w-full"
+              title={holidayTooltip || exception?.name}
+            >
+              {bottomSpecialLabel}
+            </span>
+          ) : (
+            <span
+              style={{
+                backgroundColor: bottomSpecialColor,
+                color: '#ffffff',
+              }}
+              className="px-1 py-[1.5px] rounded-[4px] shadow-2xs font-extrabold text-[8.5px] sm:text-[9.5px] leading-tight truncate max-w-full"
+              title={holidayTooltip || exception?.name}
+            >
+              {bottomSpecialLabel}
+            </span>
+          )}
+        </div>
+      );
+    };
 
     const cellAriaLabel = `${dayStr}${shiftDay?.name ? ' - ' + shiftDay.name : ''}${holidayDetail ? ' - ' + holidayDetail.name : ''}`;
 
@@ -361,16 +441,14 @@ const DayCell = React.memo(
       return (
         <div
           role="button"
-          tabIndex={0}
+          tabIndex={isSelected ? 0 : -1}
           data-date={dayStr}
           aria-label={cellAriaLabel}
-          onKeyDown={handleKeyDown}
-          onClick={handleClick}
           style={{
             backgroundColor: !isLoading && (hasShift || isHoliday) ? cellBg : undefined,
           }}
           className={`
-            relative p-1 border-r border-b border-slate-200/60 dark:border-slate-800/60 flex flex-col items-center justify-center cursor-pointer transition-colors duration-75 overflow-hidden select-none touch-manipulation
+            relative p-1 border-r border-b border-slate-200/60 dark:border-slate-800/60 flex flex-col items-center justify-center cursor-pointer overflow-hidden select-none touch-manipulation
             ${
               isLoading || (!hasShift && !isHoliday)
                 ? !isCurrentMonth
@@ -378,7 +456,7 @@ const DayCell = React.memo(
                   : 'bg-card opacity-100 hover:bg-slate-100/60 dark:hover:bg-slate-800/60'
                 : !isCurrentMonth
                 ? 'opacity-40 hover:opacity-75'
-                : 'opacity-100 hover:brightness-105 active:scale-[0.98]'
+                : 'opacity-100 active:scale-[0.98]'
             }
             ${
               isHolidayHighlighted
@@ -410,7 +488,7 @@ const DayCell = React.memo(
               />
               <span
                 style={{ backgroundColor: highlightColor }}
-                className={`absolute top-0.5 right-0.5 rounded-full ${isHolidayPrimary ? 'w-2.5 h-2.5 ring-2 ring-white animate-pulse' : 'w-2 h-2 opacity-90'} shadow-xs pointer-events-none z-20`}
+                className={`absolute top-0.5 right-0.5 rounded-full ${isHolidayPrimary ? 'w-2.5 h-2.5 ring-2 ring-white shadow-sm' : 'w-2 h-2 opacity-90 shadow-xs'} pointer-events-none z-20`}
               />
             </>
           )}
@@ -418,82 +496,61 @@ const DayCell = React.memo(
           {/* Top Row */}
           <div className={`absolute w-full flex items-center justify-between z-10 leading-none ${isToday ? 'top-[5px] px-[5px]' : 'top-0.5 px-0.5'}`}>
             <span
-              className={`transition-colors duration-75 ${
+              className={
                 isToday
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-full flex items-center justify-center shadow-md text-[10px] sm:text-xs font-black ring-2 ring-white/50 dark:ring-black/50'
                   : !isLoading && (hasShift || isHoliday)
-                  ? 'text-white font-black text-xs sm:text-sm drop-shadow-2xs'
+                  ? 'text-white font-black text-[13px] sm:text-sm [text-shadow:0_1px_2px_rgba(0,0,0,0.28)]'
                   : !isCurrentMonth
-                  ? 'text-slate-400 dark:text-slate-600 font-bold text-xs sm:text-sm'
-                  : 'text-slate-800 dark:text-slate-100 font-black text-xs sm:text-sm'
-              }`}
+                  ? 'text-slate-400 dark:text-slate-600 font-bold text-[13px] sm:text-sm'
+                  : 'text-slate-800 dark:text-slate-100 font-black text-[13px] sm:text-sm'
+              }
             >
               {dayNumber}
             </span>
 
-            {!isLoading && isHoliday ? (
-              <span
-                className={`flex items-center justify-center p-0.5 rounded-full shadow-2xs shrink-0 ${
-                  hasShift
-                    ? 'bg-black/30 text-white ring-1 ring-white/40'
-                    : 'bg-white text-rose-600 ring-1 ring-black/10'
-                }`}
-                title={holidayTooltip}
-              >
-                <ShiftIcon icon={customHolidayIcon} className="w-2.5 h-2.5 shrink-0" />
-              </span>
-            ) : !isLoading && isVacation ? (
-              <span
-                className="flex items-center justify-center p-0.5 rounded-full bg-white/90 text-slate-900 shadow-2xs"
-                title={isLeavePreview ? 'İzin Önizleme' : customVacationName}
-              >
-                <ShiftIcon icon={customVacationIcon} className="w-2.5 h-2.5 shrink-0 text-amber-600" />
-              </span>
-            ) : !isLoading && exception ? (
-              <span
-                className="w-2 h-2 rounded-full bg-white ring-1 ring-black/20 shadow-2xs"
-                title={exception.name}
-              />
-            ) : null}
+            {renderTopRightBadges(true)}
           </div>
 
           {/* Middle Row */}
-          <div className="w-full text-center px-0.5 z-10">
+          <div className={`w-full text-center px-0.5 z-10 ${hasBottomStrip ? '-mt-1.5 sm:-mt-1' : 'mt-1.5 sm:mt-0'}`}>
             {isLoading ? (
-              <div className="w-6 sm:w-8 h-1.5 sm:h-2 bg-slate-300/40 dark:bg-slate-700/50 rounded-full mx-auto animate-pulse" />
+              <div className="w-6 sm:w-8 h-1.5 sm:h-2 bg-slate-300/40 dark:bg-slate-700/50 rounded-full mx-auto" />
             ) : hasShift ? (
               shiftDisplayMode === 'both' ? (
-                <div className="font-black text-[9.5px] sm:text-[11px] text-white truncate leading-tight drop-shadow-2xs flex items-center justify-center gap-0.5 max-w-full">
+                <div className="font-black text-[9.5px] sm:text-[11px] text-white leading-none sm:leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.28)] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 max-w-full">
                   <ShiftIcon
                     icon={shiftIconName}
                     type={shiftDay?.type}
                     name={activeShiftName}
                     className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
                   />
-                  <span className="truncate">{activeShiftName}</span>
+                  <span className="truncate max-w-full">{activeShiftName}</span>
                 </div>
               ) : shiftDisplayMode === 'text' ? (
-                <div className="font-black text-[10px] sm:text-xs text-white truncate leading-tight drop-shadow-2xs">
+                <div className="font-black text-[10px] sm:text-xs text-white truncate leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.28)]">
                   {activeShiftName}
                 </div>
               ) : shiftDisplayMode === 'icon' ? (
-                <div className="flex items-center justify-center text-white opacity-95 drop-shadow-xs">
+                <div className="flex items-center justify-center text-white opacity-100">
                   <ShiftIcon
                     icon={shiftIconName}
                     type={shiftDay?.type}
                     name={activeShiftName}
-                    className="w-5 h-5 sm:w-6 sm:h-6"
+                    className="w-4.5 h-4.5 sm:w-5.5 sm:h-5.5"
                   />
                 </div>
               ) : (
-                <div className="w-2 h-2 rounded-full bg-white/70 mx-auto shadow-2xs" />
+                <div className="w-2 h-2 rounded-full bg-white/70 mx-auto" />
               )
             ) : isHoliday ? (
-              <div className="font-black text-[9px] sm:text-[10px] text-white leading-tight line-clamp-2 drop-shadow-2xs px-0.5">
+              <div className="font-black text-[9px] sm:text-[10px] text-white leading-tight line-clamp-2 [text-shadow:0_1px_2px_rgba(0,0,0,0.28)] px-0.5">
                 {holidayDetail?.shortName}
               </div>
             ) : null}
           </div>
+
+          {renderBottomSpecialStrip(true)}
         </div>
       );
     }
@@ -505,7 +562,7 @@ const DayCell = React.memo(
         : hasShift
         ? `${shiftColor}60`
         : isHoliday
-        ? `${customHolidayColor}60`
+        ? `${effectiveHolidayColor}60`
         : undefined;
 
       const cardBgColor = isVacation
@@ -513,23 +570,21 @@ const DayCell = React.memo(
         : hasShift
         ? `${shiftColor}20`
         : isHoliday
-        ? `${customHolidayColor}20`
+        ? `${effectiveHolidayColor}20`
         : undefined;
 
       return (
         <div
           role="button"
-          tabIndex={0}
+          tabIndex={isSelected ? 0 : -1}
           data-date={dayStr}
           aria-label={cellAriaLabel}
-          onKeyDown={handleKeyDown}
-          onClick={handleClick}
           style={{
             backgroundColor: !isLoading ? cardBgColor : undefined,
             borderColor: !isLoading ? cardBorderColor : undefined,
           }}
           className={`
-            relative p-1 sm:p-1.5 border flex flex-col items-center justify-center cursor-pointer transition-colors duration-75 overflow-hidden select-none shadow-2xs touch-manipulation
+            relative p-1 sm:p-1.5 border flex flex-col items-center justify-center cursor-pointer overflow-hidden select-none touch-manipulation
             ${hasLeaveVisual && leaveVisual?.isRowStart ? 'rounded-l-2xl' : 'rounded-l-lg sm:rounded-l-xl'}
             ${hasLeaveVisual && leaveVisual?.isRowEnd ? 'rounded-r-2xl' : 'rounded-r-lg sm:rounded-r-xl'}
             ${
@@ -544,7 +599,7 @@ const DayCell = React.memo(
                   : 'bg-card border-slate-200/80 dark:border-slate-800 opacity-100 hover:bg-slate-100/60 dark:hover:bg-slate-800/60'
                 : !isCurrentMonth
                 ? 'opacity-40 hover:opacity-75'
-                : 'opacity-100 hover:brightness-105 active:scale-[0.97]'
+                : 'opacity-100 active:scale-[0.97]'
             }
             ${
               isHolidayHighlighted
@@ -570,92 +625,43 @@ const DayCell = React.memo(
           {isHolidayPrimary && (
             <span
               style={{ backgroundColor: highlightColor }}
-              className="absolute top-0.5 right-0.5 px-1 py-0.2 rounded-xs text-white font-black text-[6.5px] uppercase shadow-2xs z-20 pointer-events-none"
+              className="absolute top-0.5 right-0.5 px-1 py-0.2 rounded-xs text-white font-black text-[6.5px] uppercase z-20 pointer-events-none"
             >
               Seçili
             </span>
           )}
 
-          {/* Precise Corner Badges ONLY on exact start and end dates */}
-          {leaveVisual?.isVacationStart ? (
-            <span
-              style={{ backgroundColor: customVacationColor }}
-              className="absolute top-0.5 right-0.5 px-1 py-0.2 rounded-xs text-slate-950 font-black text-[6px] sm:text-[7px] uppercase shadow-2xs"
-            >
-              Tatil Başı
-            </span>
-          ) : leaveVisual?.isFormalStart ? (
-            <span
-              style={{ backgroundColor: customVacationColor }}
-              className="absolute top-0.5 right-0.5 px-1 py-0.2 rounded-xs text-slate-950 font-black text-[6px] sm:text-[7px] uppercase shadow-2xs"
-            >
-              İzin Başla
-            </span>
-          ) : null}
-
-          {leaveVisual?.isVacationEnd ? (
-            <span
-              style={{ backgroundColor: customVacationColor }}
-              className="absolute bottom-0.5 right-0.5 px-1 py-0.2 rounded-xs text-slate-950 font-black text-[6px] sm:text-[7px] uppercase shadow-2xs"
-            >
-              Tatil Sonu
-            </span>
-          ) : leaveVisual?.isFormalEnd ? (
-            <span
-              style={{ backgroundColor: customVacationColor }}
-              className="absolute bottom-0.5 right-0.5 px-1 py-0.2 rounded-xs text-slate-950 font-black text-[6px] sm:text-[7px] uppercase shadow-2xs"
-            >
-              İzin Bitiş
-            </span>
-          ) : null}
-
           {/* Top Row */}
           <div className="absolute top-1 w-full flex items-center justify-between px-0.5 z-10 leading-none">
             <span
-              className={`transition-colors duration-75 ${
+              className={
                 isToday
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-full flex items-center justify-center shadow-xs text-[10px] sm:text-xs font-black ring-2 ring-white/50 dark:ring-black/50'
                   : !isLoading && isHoliday && !hasShift
-                  ? 'font-black text-xs sm:text-sm'
+                  ? 'font-black text-[13px] sm:text-sm'
                   : !isCurrentMonth
-                  ? 'text-slate-400 dark:text-slate-600 font-bold text-xs sm:text-sm'
-                  : 'text-slate-800 dark:text-slate-100 font-black text-xs sm:text-sm'
-              }`}
+                  ? 'text-slate-400 dark:text-slate-600 font-bold text-[13px] sm:text-sm'
+                  : 'text-slate-800 dark:text-slate-100 font-black text-[13px] sm:text-sm'
+              }
               style={{
-                color: !isLoading && isHoliday && !hasShift && !isToday ? customHolidayColor : undefined,
+                color: !isLoading && isHoliday && !hasShift && !isToday ? effectiveHolidayColor : undefined,
               }}
             >
               {dayNumber}
             </span>
 
-            {!isLoading && isHoliday ? (
-              <span
-                className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full flex items-center justify-center text-white shadow-2xs shrink-0"
-                style={{ backgroundColor: customHolidayColor }}
-                title={holidayTooltip}
-              >
-                <ShiftIcon icon={customHolidayIcon} className="w-2 h-2 sm:w-2.5 sm:h-2.5 shrink-0" />
-              </span>
-            ) : !isLoading && isVacation ? (
-              <span
-                className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full flex items-center justify-center text-white shadow-2xs shrink-0"
-                style={{ backgroundColor: customVacationColor }}
-                title={isLeavePreview ? 'İzin Önizleme' : customVacationName}
-              >
-                <ShiftIcon icon={customVacationIcon} className="w-2 h-2 shrink-0 text-white" />
-              </span>
-            ) : null}
+            {renderTopRightBadges(false)}
           </div>
 
           {/* Middle Row */}
-          <div className="w-full text-center px-0.5 z-10">
+          <div className={`w-full text-center px-0.5 z-10 ${hasBottomStrip ? '-mt-1.5 sm:-mt-1' : 'mt-1.5 sm:mt-0'}`}>
             {isLoading ? (
-              <div className="w-6 sm:w-8 h-1.5 sm:h-2 bg-slate-300/40 dark:bg-slate-700/50 rounded-full mx-auto animate-pulse" />
+              <div className="w-6 sm:w-8 h-1.5 sm:h-2 bg-slate-300/40 dark:bg-slate-700/50 rounded-full mx-auto" />
             ) : hasShift ? (
               shiftDisplayMode === 'both' ? (
                 <div
                   style={{ color: shiftColor }}
-                  className="font-extrabold text-[9.5px] sm:text-[11px] truncate leading-tight flex items-center justify-center gap-0.5 max-w-full"
+                  className="font-extrabold text-[9.5px] sm:text-[11px] leading-none sm:leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 max-w-full"
                 >
                   <ShiftIcon
                     icon={shiftIconName}
@@ -663,7 +669,7 @@ const DayCell = React.memo(
                     name={activeShiftName}
                     className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
                   />
-                  <span className="truncate">{activeShiftName}</span>
+                  <span className="truncate max-w-full">{activeShiftName}</span>
                 </div>
               ) : shiftDisplayMode === 'text' ? (
                 <div
@@ -678,7 +684,7 @@ const DayCell = React.memo(
                     icon={shiftIconName}
                     type={shiftDay?.type}
                     name={activeShiftName}
-                    className="w-5 h-5 sm:w-6 sm:h-6"
+                    className="w-4.5 h-4.5 sm:w-5.5 sm:h-5.5"
                   />
                 </div>
               ) : (
@@ -689,13 +695,15 @@ const DayCell = React.memo(
               )
             ) : isHoliday ? (
               <div
-                style={{ color: customHolidayColor }}
+                style={{ color: effectiveHolidayColor }}
                 className="font-extrabold text-[9px] sm:text-[10px] leading-tight line-clamp-2 px-0.5"
               >
                 {holidayDetail?.shortName}
               </div>
             ) : null}
           </div>
+
+          {renderBottomSpecialStrip(false)}
         </div>
       );
     }
@@ -707,7 +715,7 @@ const DayCell = React.memo(
         : !isLoading && hasShift
         ? `${shiftColor}75`
         : isHoliday
-        ? customHolidayColor
+        ? effectiveHolidayColor
         : undefined;
 
       const neonBg = isVacation
@@ -715,7 +723,7 @@ const DayCell = React.memo(
         : !isLoading && hasShift
         ? `${shiftColor}14`
         : isHoliday
-        ? `${customHolidayColor}14`
+        ? `${effectiveHolidayColor}14`
         : undefined;
 
       const neonGlow = isHolidayHighlighted
@@ -723,24 +731,22 @@ const DayCell = React.memo(
         : isVacation
         ? `0 0 14px ${customVacationColor}80`
         : isHoliday
-        ? `0 0 12px ${customHolidayColor}60`
+        ? `0 0 12px ${effectiveHolidayColor}60`
         : undefined;
 
       return (
         <div
           role="button"
-          tabIndex={0}
+          tabIndex={isSelected ? 0 : -1}
           data-date={dayStr}
           aria-label={cellAriaLabel}
-          onKeyDown={handleKeyDown}
-          onClick={handleClick}
           style={{
             borderColor: !isLoading ? neonBorder : undefined,
             backgroundColor: !isLoading ? neonBg : undefined,
             boxShadow: !isLoading ? neonGlow : undefined,
           }}
           className={`
-            relative p-1 sm:p-1.5 rounded-xl sm:rounded-2xl border flex flex-col items-center justify-center cursor-pointer transition-colors duration-75 overflow-hidden select-none shadow-2xs touch-manipulation
+            relative p-1 sm:p-1.5 rounded-xl sm:rounded-2xl border flex flex-col items-center justify-center cursor-pointer overflow-hidden select-none touch-manipulation
             ${hasLeaveVisual && leaveVisual?.isRowStart ? 'border-l-3' : ''}
             ${hasLeaveVisual && leaveVisual?.isRowEnd ? 'border-r-3' : ''}
             ${
@@ -750,7 +756,7 @@ const DayCell = React.memo(
                   : 'bg-card border-slate-200/80 dark:border-slate-800 opacity-100 hover:bg-slate-100/60 dark:hover:bg-slate-800/60'
                 : !isCurrentMonth
                 ? 'opacity-40 hover:opacity-75'
-                : 'opacity-100 hover:brightness-105 active:scale-[0.97]'
+                : 'opacity-100 active:scale-[0.97]'
             }
             ${
               isSelected
@@ -767,51 +773,29 @@ const DayCell = React.memo(
           {/* Top Row */}
           <div className="absolute top-1 w-full flex items-center justify-between px-0.5 z-10 leading-none">
             <span
-              className={`transition-colors duration-75 ${
+              className={
                 isToday
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 w-5 h-5 sm:w-5.5 sm:h-5.5 rounded-full flex items-center justify-center shadow-xs text-[10px] sm:text-xs font-black ring-2 ring-white/50 dark:ring-black/50'
                   : !isCurrentMonth
-                  ? 'text-slate-400 dark:text-slate-600 font-bold text-xs sm:text-sm'
-                  : 'text-slate-800 dark:text-slate-100 font-black text-xs sm:text-sm'
-              }`}
+                  ? 'text-slate-400 dark:text-slate-600 font-bold text-[13px] sm:text-sm'
+                  : 'text-slate-800 dark:text-slate-100 font-black text-[13px] sm:text-sm'
+              }
             >
               {dayNumber}
             </span>
 
-            {!isLoading && isHoliday ? (
-              <span
-                style={{ backgroundColor: customHolidayColor }}
-                className="w-3.5 h-3.5 rounded-full text-white flex items-center justify-center shadow-2xs shrink-0"
-                title={holidayTooltip}
-              >
-                <ShiftIcon icon={customHolidayIcon} className="w-2 h-2 shrink-0" />
-              </span>
-            ) : !isLoading && isVacation ? (
-              <span
-                style={{ backgroundColor: customVacationColor }}
-                className="w-2.5 h-2.5 rounded-full text-white flex items-center justify-center shadow-2xs"
-                title={customVacationName}
-              >
-                <ShiftIcon icon={customVacationIcon} className="w-2 h-2 shrink-0 text-white" />
-              </span>
-            ) : !isLoading && exception ? (
-              <span
-                className="w-2 h-2 rounded-full ring-1 ring-black/10 shadow-2xs"
-                style={{ backgroundColor: exception.color }}
-                title={exception.name}
-              />
-            ) : null}
+            {renderTopRightBadges(false)}
           </div>
 
           {/* Middle Row */}
-          <div className="w-full text-center px-0.5 z-10">
+          <div className={`w-full text-center px-0.5 z-10 ${hasBottomStrip ? '-mt-1.5 sm:-mt-1' : 'mt-1.5 sm:mt-0'}`}>
             {isLoading ? (
-              <div className="w-6 sm:w-8 h-1.5 sm:h-2 bg-slate-300/40 dark:bg-slate-700/50 rounded-full mx-auto animate-pulse" />
+              <div className="w-6 sm:w-8 h-1.5 sm:h-2 bg-slate-300/40 dark:bg-slate-700/50 rounded-full mx-auto" />
             ) : hasShift ? (
               shiftDisplayMode === 'both' ? (
                 <div
                   style={{ color: shiftColor }}
-                  className="font-black text-[9.5px] sm:text-[11px] truncate leading-tight flex items-center justify-center gap-0.5 max-w-full"
+                  className="font-black text-[9.5px] sm:text-[11px] leading-none sm:leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 max-w-full"
                 >
                   <ShiftIcon
                     icon={shiftIconName}
@@ -819,7 +803,7 @@ const DayCell = React.memo(
                     name={activeShiftName}
                     className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"
                   />
-                  <span className="truncate">{activeShiftName}</span>
+                  <span className="truncate max-w-full">{activeShiftName}</span>
                 </div>
               ) : shiftDisplayMode === 'text' ? (
                 <div
@@ -834,7 +818,7 @@ const DayCell = React.memo(
                     icon={shiftIconName}
                     type={shiftDay?.type}
                     name={activeShiftName}
-                    className="w-5 h-5 sm:w-6 sm:h-6"
+                    className="w-4.5 h-4.5 sm:w-5.5 sm:h-5.5"
                   />
                 </div>
               ) : (
@@ -845,13 +829,15 @@ const DayCell = React.memo(
               )
             ) : isHoliday ? (
               <div
-                style={{ color: customHolidayColor }}
+                style={{ color: effectiveHolidayColor }}
                 className="font-extrabold text-[9px] sm:text-[10px] leading-tight line-clamp-2 px-0.5"
               >
                 {holidayDetail?.shortName}
               </div>
             ) : null}
           </div>
+
+          {renderBottomSpecialStrip(false)}
         </div>
       );
     }
@@ -861,16 +847,14 @@ const DayCell = React.memo(
       return (
         <div
           role="button"
-          tabIndex={0}
+          tabIndex={isSelected ? 0 : -1}
           data-date={dayStr}
           aria-label={cellAriaLabel}
-          onKeyDown={handleKeyDown}
-          onClick={handleClick}
           style={{
             borderColor: isVacation ? customVacationColor : undefined,
           }}
           className={`
-            relative p-1 sm:p-1.5 pl-2 sm:pl-2.5 rounded-xl border bg-card flex flex-col items-center justify-center cursor-pointer transition-colors duration-75 overflow-hidden select-none shadow-2xs touch-manipulation
+            relative p-1 sm:p-1.5 pl-2 sm:pl-2.5 rounded-xl border bg-card flex flex-col items-center justify-center cursor-pointer overflow-hidden select-none touch-manipulation
             ${
               isVacation
                 ? 'border-y-2 bg-amber-500/10'
@@ -882,7 +866,7 @@ const DayCell = React.memo(
                 ? 'border-rose-200 dark:border-rose-900/60 bg-rose-50/20 dark:bg-rose-950/20'
                 : !isCurrentMonth
                 ? 'opacity-35 border-slate-200/40 dark:border-slate-800/40 hover:opacity-70'
-                : 'opacity-100 border-slate-200/80 dark:border-slate-800 hover:bg-slate-50/50 dark:hover:bg-slate-800/40 active:scale-[0.97]'
+                : 'opacity-100 border-slate-200 dark:border-slate-800 hover:bg-slate-50/50 dark:hover:bg-slate-800/40 active:scale-[0.97]'
             }
             ${
               isSelected
@@ -913,53 +897,37 @@ const DayCell = React.memo(
           {/* Top Row */}
           <div className="absolute top-1 w-full flex items-center justify-between px-0.5 pl-1.5 leading-none z-10">
             <span
-              className={`transition-all ${
+              className={
                 isToday
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 w-5 h-5 rounded-full flex items-center justify-center shadow-xs text-[10px] sm:text-xs font-black ring-2 ring-white/50 dark:ring-black/50'
                   : !isCurrentMonth
-                  ? 'text-slate-400 dark:text-slate-600 font-bold text-xs sm:text-sm'
-                  : 'text-slate-800 dark:text-slate-200 font-black text-xs sm:text-sm'
-              }`}
+                  ? 'text-slate-400 dark:text-slate-600 font-bold text-[13px] sm:text-sm'
+                  : 'text-slate-800 dark:text-slate-200 font-black text-[13px] sm:text-sm'
+              }
             >
               {dayNumber}
             </span>
 
-            {!isLoading && isHoliday ? (
-              <span
-                style={{ backgroundColor: customHolidayColor }}
-                className="w-3.5 h-3.5 rounded-full text-white flex items-center justify-center shadow-2xs shrink-0"
-                title={holidayTooltip}
-              >
-                <ShiftIcon icon={customHolidayIcon} className="w-2 h-2 shrink-0" />
-              </span>
-            ) : !isLoading && isVacation ? (
-              <span
-                style={{ backgroundColor: customVacationColor }}
-                className="w-2.5 h-2.5 rounded-full text-white flex items-center justify-center shadow-2xs"
-                title={isLeavePreview ? 'İzin Önizleme' : customVacationName}
-              >
-                <ShiftIcon icon={customVacationIcon} className="w-2 h-2 shrink-0 text-white" />
-              </span>
-            ) : null}
+            {renderTopRightBadges(false)}
           </div>
 
           {/* Middle Row */}
-          <div className="w-full pl-1.5 px-0.5 z-10 text-center">
+          <div className={`w-full pl-1.5 px-0.5 z-10 text-center ${hasBottomStrip ? '-mt-1.5 sm:-mt-1' : 'mt-1.5 sm:mt-0'}`}>
             {isLoading ? (
-              <div className="w-6 sm:w-8 h-1.5 sm:h-2 bg-slate-300/40 dark:bg-slate-700/50 rounded-full mx-auto animate-pulse" />
+              <div className="w-6 sm:w-8 h-1.5 sm:h-2 bg-slate-300/40 dark:bg-slate-700/50 rounded-full mx-auto" />
             ) : hasShift ? (
               shiftDisplayMode === 'both' ? (
                 <div
                   style={{ color: shiftColor }}
-                  className="font-extrabold text-[9px] sm:text-[10px] truncate leading-tight flex items-center justify-center gap-0.5"
+                  className="font-extrabold text-[9.5px] sm:text-[10.5px] leading-none sm:leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1"
                 >
                   <ShiftIcon
                     icon={shiftIconName}
                     type={shiftDay?.type}
                     name={activeShiftName}
-                    className="w-3 h-3 shrink-0 opacity-90"
+                    className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 opacity-90"
                   />
-                  <span className="truncate">{activeShiftName}</span>
+                  <span className="truncate max-w-full">{activeShiftName}</span>
                 </div>
               ) : shiftDisplayMode === 'text' ? (
                 <div
@@ -974,7 +942,7 @@ const DayCell = React.memo(
                     icon={shiftIconName}
                     type={shiftDay?.type}
                     name={activeShiftName}
-                    className="w-4 h-4 sm:w-5 sm:h-5 shrink-0"
+                    className="w-4 h-4 sm:w-4.5 sm:h-4.5 shrink-0"
                   />
                 </div>
               ) : (
@@ -985,13 +953,15 @@ const DayCell = React.memo(
               )
             ) : isHoliday ? (
               <div
-                style={{ color: customHolidayColor }}
+                style={{ color: effectiveHolidayColor }}
                 className="font-extrabold text-[8.5px] sm:text-[9.5px] leading-tight line-clamp-2 px-0.5"
               >
                 {holidayDetail?.shortName}
               </div>
             ) : null}
           </div>
+
+          {renderBottomSpecialStrip(false, true)}
         </div>
       );
     }
@@ -1000,16 +970,14 @@ const DayCell = React.memo(
     return (
       <div
         role="button"
-        tabIndex={0}
+        tabIndex={isSelected ? 0 : -1}
         data-date={dayStr}
         aria-label={cellAriaLabel}
-        onKeyDown={handleKeyDown}
-        onClick={handleClick}
         style={{
           borderColor: isVacation ? customVacationColor : undefined,
         }}
         className={`
-          relative p-1 sm:p-1.5 rounded-xl sm:rounded-2xl bg-card border flex flex-col items-center justify-center cursor-pointer transition-colors duration-75 overflow-hidden select-none shadow-2xs touch-manipulation
+          relative p-1 sm:p-1.5 rounded-xl sm:rounded-2xl bg-card border flex flex-col items-center justify-center cursor-pointer overflow-hidden select-none touch-manipulation
           ${
             isVacation
               ? isLeavePreview
@@ -1024,7 +992,7 @@ const DayCell = React.memo(
               ? 'border-rose-200 dark:border-rose-900/60 bg-rose-50/20 dark:bg-rose-950/20'
               : !isCurrentMonth
               ? 'opacity-35 border-slate-200/40 dark:border-slate-800/40 hover:opacity-70'
-              : 'opacity-100 border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50/50 dark:hover:bg-slate-800/40 active:scale-[0.97]'
+              : 'opacity-100 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50/50 dark:hover:bg-slate-800/40 active:scale-[0.97]'
           }
           ${
             isSelected
@@ -1043,7 +1011,7 @@ const DayCell = React.memo(
         {isHolidayPrimary && (
           <span
             style={{ backgroundColor: highlightColor }}
-            className="absolute top-0.5 right-0.5 px-1 py-0.2 rounded-xs text-white font-black text-[6.5px] uppercase shadow-2xs z-20 pointer-events-none"
+            className="absolute top-0.5 right-0.5 px-1 py-0.2 rounded-xs text-white font-black text-[6.5px] uppercase z-20 pointer-events-none"
           >
             Tatil
           </span>
@@ -1052,73 +1020,52 @@ const DayCell = React.memo(
         {/* Top Row */}
         <div className="absolute top-1 w-full flex items-center justify-between px-0.5 leading-none z-10">
           <span
-            className={`transition-colors duration-75 ${
+            className={
               isToday
                 ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 w-5 h-5 rounded-full flex items-center justify-center shadow-xs text-[10px] sm:text-xs font-black ring-2 ring-white/50 dark:ring-black/50'
                 : !isCurrentMonth
-                ? 'text-slate-400 dark:text-slate-600 font-bold text-xs sm:text-sm'
-                : 'text-slate-800 dark:text-slate-200 font-black text-xs sm:text-sm'
-            }`}
+                ? 'text-slate-400 dark:text-slate-600 font-bold text-[13px] sm:text-sm'
+                : 'text-slate-800 dark:text-slate-200 font-black text-[13px] sm:text-sm'
+            }
             style={{
-              color: !isLoading && isHoliday && !hasShift && !isToday ? customHolidayColor : undefined,
+              color: !isLoading && isHoliday && !hasShift && !isToday ? effectiveHolidayColor : undefined,
             }}
           >
             {dayNumber}
           </span>
 
-          {!isLoading && isHoliday ? (
-            <span
-              className="w-3.5 h-3.5 rounded-full flex items-center justify-center text-white shadow-2xs shrink-0"
-              style={{ backgroundColor: customHolidayColor }}
-              title={holidayTooltip}
-            >
-              <ShiftIcon icon={customHolidayIcon} className="w-2 h-2 text-white shrink-0" />
-            </span>
-          ) : !isLoading && isVacation ? (
-            <span
-              className="w-2.5 h-2.5 rounded-full text-white flex items-center justify-center shadow-2xs"
-              style={{ backgroundColor: customVacationColor }}
-              title={isLeavePreview ? 'İzin Önizleme' : customVacationName}
-            >
-              <ShiftIcon icon={customVacationIcon} className="w-2 h-2 shrink-0 text-white" />
-            </span>
-          ) : !isLoading && hasShift ? (
-            <div
-              className="w-1.5 h-1.5 rounded-full"
-              style={{ backgroundColor: shiftColor }}
-            />
-          ) : null}
+          {renderTopRightBadges(false, true)}
         </div>
 
         {/* Middle Row */}
-        <div className="w-full px-0.5 z-10">
+        <div className={`w-full px-0.5 z-10 ${hasBottomStrip ? '-mt-1.5 sm:-mt-1' : 'mt-1.5 sm:mt-0'}`}>
           {isLoading ? (
-            <div className="w-6 sm:w-8 h-1.5 sm:h-2 bg-slate-300/40 dark:bg-slate-700/50 rounded-full mx-auto animate-pulse" />
+            <div className="w-6 sm:w-8 h-1.5 sm:h-2 bg-slate-300/40 dark:bg-slate-700/50 rounded-full mx-auto" />
           ) : hasShift ? (
             shiftDisplayMode === 'both' ? (
               <div
                 style={{ backgroundColor: shiftColor }}
-                className="py-0.5 px-1 rounded-full text-white font-extrabold text-[8px] sm:text-[9px] text-center truncate shadow-2xs flex items-center justify-center gap-0.5"
+                className="py-0.5 px-1 rounded-lg sm:rounded-full text-white font-extrabold text-[9.5px] sm:text-[10px] text-center truncate flex items-center justify-center gap-0.5 max-w-full"
               >
                 <ShiftIcon
                   icon={shiftIconName}
                   type={shiftDay?.type}
                   name={activeShiftName}
-                  className="w-2.5 h-2.5 shrink-0 opacity-90"
+                  className="hidden sm:block w-2.5 h-2.5 shrink-0 opacity-90"
                 />
                 <span className="truncate">{activeShiftName}</span>
               </div>
             ) : shiftDisplayMode === 'text' ? (
               <div
                 style={{ backgroundColor: shiftColor }}
-                className="py-0.5 px-1 rounded-full text-white font-extrabold text-[8px] sm:text-[9px] text-center truncate shadow-2xs"
+                className="py-0.5 px-1 rounded-full text-white font-extrabold text-[8px] sm:text-[9px] text-center truncate"
               >
                 {activeShiftName}
               </div>
             ) : shiftDisplayMode === 'icon' ? (
               <div
                 style={{ backgroundColor: shiftColor }}
-                className="py-0.5 px-1.5 rounded-full text-white shadow-2xs flex items-center justify-center mx-auto w-fit"
+                className="py-0.5 px-1.5 rounded-full text-white flex items-center justify-center mx-auto w-fit"
               >
                 <ShiftIcon
                   icon={shiftIconName}
@@ -1130,19 +1077,21 @@ const DayCell = React.memo(
             ) : (
               <div
                 style={{ backgroundColor: shiftColor }}
-                className="w-5 sm:w-6 h-1 sm:h-1.5 rounded-full mx-auto shadow-2xs opacity-85"
+                className="w-5 sm:w-6 h-1 sm:h-1.5 rounded-full mx-auto opacity-85"
               />
             )
           ) : isHoliday ? (
             <div
-              style={{ backgroundColor: customHolidayColor }}
-              className="py-0.5 px-1.5 rounded-full text-white font-extrabold text-[7.5px] sm:text-[8.5px] text-center truncate shadow-2xs flex items-center justify-center gap-0.5"
+              style={{ backgroundColor: effectiveHolidayColor }}
+              className="py-0.5 px-1.5 rounded-full text-white font-extrabold text-[7.5px] sm:text-[8.5px] text-center truncate flex items-center justify-center gap-0.5"
             >
               <ShiftIcon icon={customHolidayIcon} className="w-2 h-2 text-white shrink-0" />
               <span className="truncate">{holidayDetail?.shortName}</span>
             </div>
           ) : null}
         </div>
+
+        {renderBottomSpecialStrip(false)}
       </div>
     );
   },
@@ -1154,9 +1103,9 @@ DayCell.displayName = 'DayCell';
 // WeekRow Component: Highly optimized 7-day row with CSS containment
 // ---------------------------------------------------------------------------
 export interface WeekDayItem {
-  day: Date;
   dayStr: string;
   dayNumber: string;
+  monthKey: number;
   exception: ShiftException | undefined;
   shiftDay: ShiftDay | null;
   holidayDetail: HolidayDetail | null;
@@ -1166,13 +1115,13 @@ export interface WeekDayItem {
 
 interface WeekRowProps {
   week: WeekDayItem[];
-  wIdx: number;
-  monthIdx?: number;
-  isSnapTarget: boolean;
+  top: number;
+  height: number;
+  isPositioned: boolean;
   gapClass: string;
   selectedDateStr: string;
   todayStr: string;
-  currentVisibleMonth: Date;
+  currentMonthKey: number;
   calendarTheme: CalendarThemeId;
   shiftDisplayMode: ShiftDisplayMode;
   customVacationColor: string;
@@ -1182,12 +1131,17 @@ interface WeekRowProps {
   customHolidayIcon: string;
   customHolidayName: string;
   isLoadingData: boolean;
-  holidayHighlight: HolidayHighlight | null;
-  onSelectDate: (date: Date) => void;
+  holidayHighlightSet: Set<string> | null;
+  holidayHighlightDateStr?: string;
+  holidayHighlightType?: string;
+  holidayHighlightIsRange: boolean;
 }
 
 const areWeekRowPropsEqual = (prev: WeekRowProps, next: WeekRowProps): boolean => {
   if (
+    prev.top !== next.top ||
+    prev.height !== next.height ||
+    prev.isPositioned !== next.isPositioned ||
     prev.gapClass !== next.gapClass ||
     prev.calendarTheme !== next.calendarTheme ||
     prev.shiftDisplayMode !== next.shiftDisplayMode ||
@@ -1198,9 +1152,6 @@ const areWeekRowPropsEqual = (prev: WeekRowProps, next: WeekRowProps): boolean =
     prev.customHolidayColor !== next.customHolidayColor ||
     prev.customHolidayIcon !== next.customHolidayIcon ||
     prev.customHolidayName !== next.customHolidayName ||
-    prev.onSelectDate !== next.onSelectDate ||
-    prev.isSnapTarget !== next.isSnapTarget ||
-    prev.monthIdx !== next.monthIdx ||
     prev.todayStr !== next.todayStr ||
     prev.week !== next.week
   ) {
@@ -1216,25 +1167,28 @@ const areWeekRowPropsEqual = (prev: WeekRowProps, next: WeekRowProps): boolean =
     }
   }
 
-  if (prev.holidayHighlight !== next.holidayHighlight) {
-    const prevMatches = prev.holidayHighlight?.dates?.some((dateStr) =>
-      prev.week.some((d) => d.dayStr === dateStr)
-    );
-    const nextMatches = next.holidayHighlight?.dates?.some((dateStr) =>
-      next.week.some((d) => d.dayStr === dateStr)
-    );
+  if (
+    prev.holidayHighlightSet !== next.holidayHighlightSet ||
+    prev.holidayHighlightDateStr !== next.holidayHighlightDateStr ||
+    prev.holidayHighlightType !== next.holidayHighlightType ||
+    prev.holidayHighlightIsRange !== next.holidayHighlightIsRange
+  ) {
+    const prevMatches = prev.holidayHighlightSet
+      ? prev.week.some((d) => prev.holidayHighlightSet!.has(d.dayStr))
+      : false;
+    const nextMatches = next.holidayHighlightSet
+      ? next.week.some((d) => next.holidayHighlightSet!.has(d.dayStr))
+      : false;
     if (prevMatches || nextMatches) {
       return false;
     }
   }
 
-  // Check if the currentVisibleMonth change alters `isCurrentMonth` for any day in this week
-  if (prev.currentVisibleMonth !== next.currentVisibleMonth) {
+  // Check if currentMonthKey change alters `isCurrentMonth` for any day in this week
+  if (prev.currentMonthKey !== next.currentMonthKey) {
     for (let i = 0; i < prev.week.length; i++) {
-      const day = prev.week[i].day;
-      const wasSame = isSameMonth(day, prev.currentVisibleMonth);
-      const isNowSame = isSameMonth(day, next.currentVisibleMonth);
-      if (wasSame !== isNowSame) {
+      const mk = prev.week[i].monthKey;
+      if ((mk === prev.currentMonthKey) !== (mk === next.currentMonthKey)) {
         return false;
       }
     }
@@ -1246,12 +1200,13 @@ const areWeekRowPropsEqual = (prev: WeekRowProps, next: WeekRowProps): boolean =
 const WeekRow = React.memo(
   ({
     week,
-    monthIdx,
-    isSnapTarget,
+    top,
+    height,
+    isPositioned,
     gapClass,
     selectedDateStr,
     todayStr,
-    currentVisibleMonth,
+    currentMonthKey,
     calendarTheme,
     shiftDisplayMode,
     customVacationColor,
@@ -1261,51 +1216,55 @@ const WeekRow = React.memo(
     customHolidayIcon,
     customHolidayName,
     isLoadingData,
-    holidayHighlight,
-    onSelectDate,
+    holidayHighlightSet,
+    holidayHighlightDateStr,
+    holidayHighlightType,
+    holidayHighlightIsRange,
   }: WeekRowProps) => {
+    const isHolidaySchool = holidayHighlightType === 'school';
+
     return (
       <div
-        data-month-anchor={monthIdx}
-        className={`grid grid-cols-7 ${gapClass} h-[calc(100%/6)] min-h-0 overflow-hidden shrink-0 contain-week-row ${
-          isSnapTarget ? 'snap-start snap-always' : ''
+        style={
+          isPositioned
+            ? { position: 'absolute', left: 0, right: 0, top, height, contain: 'strict' }
+            : undefined
+        }
+        className={`grid grid-cols-7 ${gapClass} min-h-0 overflow-hidden${
+          isPositioned ? ' contain-week-row' : ''
         }`}
       >
         {week.map((item) => {
-          const isHolidayHighlighted = Boolean(holidayHighlight?.dates?.includes(item.dayStr));
-          const isHolidayPrimary = holidayHighlight?.dateStr === item.dayStr;
-          const isHolidaySchool = holidayHighlight?.type === 'school';
-          const isHolidayRange = (holidayHighlight?.dates?.length || 0) > 1;
+          const isHolidayHighlighted = Boolean(holidayHighlightSet?.has(item.dayStr));
+          const isHolidayPrimary = holidayHighlightDateStr === item.dayStr;
 
           return (
             <DayCell
               key={item.dayStr}
-              day={item.day}
               dayStr={item.dayStr}
               dayNumber={item.dayNumber}
               isSelected={item.dayStr === selectedDateStr}
               isHolidayHighlighted={isHolidayHighlighted}
               isHolidayPrimary={isHolidayPrimary}
               isHolidaySchool={isHolidaySchool}
-              isHolidayRange={isHolidayRange}
-            isToday={item.dayStr === todayStr}
-            isCurrentMonth={isSameMonth(item.day, currentVisibleMonth)}
-            calendarTheme={calendarTheme}
-            shiftDisplayMode={shiftDisplayMode}
-            shiftDay={item.shiftDay}
-            exception={item.exception}
-            holidayDetail={item.holidayDetail}
-            holidayColors={item.holidayColors}
-            leaveVisual={item.leaveVisual}
-            customVacationColor={customVacationColor}
-            customVacationIcon={customVacationIcon}
-            customVacationName={customVacationName}
-            customHolidayColor={customHolidayColor}
-            customHolidayIcon={customHolidayIcon}
-            customHolidayName={customHolidayName}
-            isLoading={isLoadingData}
-            onSelectDate={onSelectDate}
-          />
+              isHolidayRange={holidayHighlightIsRange}
+              isToday={item.dayStr === todayStr}
+              isCurrentMonth={item.monthKey === currentMonthKey}
+              calendarTheme={calendarTheme}
+              shiftDisplayMode={shiftDisplayMode}
+              shiftDay={item.shiftDay}
+              exception={item.exception}
+              holidayDetail={item.holidayDetail}
+              holidayColors={item.holidayColors}
+              leaveVisual={item.leaveVisual}
+              customVacationColor={customVacationColor}
+              customVacationIcon={customVacationIcon}
+              customVacationName={customVacationName}
+              customHolidayColor={customHolidayColor}
+              customHolidayIcon={customHolidayIcon}
+              customHolidayName={customHolidayName}
+              isLoading={isLoadingData}
+            />
           );
         })}
       </div>
@@ -1317,6 +1276,8 @@ WeekRow.displayName = 'WeekRow';
 
 interface SelectedDayDetailCardProps {
   selectedDate: Date;
+  selectedDateStr: string;
+  todayStr: string;
   selectedShift: ShiftDay | null;
   selectedException: ShiftException | undefined;
   selectedHolidayDetail: HolidayDetail | null;
@@ -1329,20 +1290,32 @@ interface SelectedDayDetailCardProps {
   customHolidayColor: string;
   customHolidayIcon: string;
   customSickIcon?: string;
+  customExcuseIcon?: string;
+  workShiftTypes: ShiftType[];
+  alarmLeadMinutes: number;
   holidayHighlight?: HolidayHighlight | null;
   onReturnToHolidays?: () => void;
   isOpen: boolean;
+  variant?: 'overlay' | 'sidebar';
   dateLocale: any;
   t: any;
   onClose: () => void;
   onGoToToday?: () => void;
-  onAddQuickException: (type: 'VACATION' | 'SICK' | 'OTHER' | 'EXCUSE', weight?: number) => void;
+  onAddQuickException: (
+    type: 'VACATION' | 'SICK' | 'OTHER' | 'EXCUSE' | 'DUTY',
+    weight?: number,
+    options?: { name?: string; shiftType?: ShiftType }
+  ) => void;
   onRemoveQuickException: () => void;
+  onRemoveVacationBlock?: (formalStartDateStr: string, formalEndDateStr: string) => void;
+  onSetShiftAlarm?: (shiftName: string, startTime: string, endTime?: string) => void;
 }
 
 const SelectedDayDetailCard = React.memo(
   ({
     selectedDate,
+    selectedDateStr,
+    todayStr,
     selectedShift,
     selectedException,
     selectedHolidayDetail,
@@ -1355,27 +1328,78 @@ const SelectedDayDetailCard = React.memo(
     customHolidayColor,
     customHolidayIcon,
     customSickIcon,
+    customExcuseIcon,
+    workShiftTypes,
+    alarmLeadMinutes,
     holidayHighlight,
     onReturnToHolidays,
     isOpen,
+    variant = 'overlay',
     dateLocale,
     t,
     onClose,
     onGoToToday,
     onAddQuickException,
     onRemoveQuickException,
+    onRemoveVacationBlock,
+    onSetShiftAlarm,
   }: SelectedDayDetailCardProps) => {
-    const isToday = isSameDay(selectedDate, new Date());
+    const isSidebar = variant === 'sidebar';
+    const isToday = selectedDateStr === todayStr;
     const holidayColors = selectedHolidayDetail
       ? getHolidayBadgeColors(selectedHolidayDetail.type)
       : null;
 
     const [showExcuseOptions, setShowExcuseOptions] = React.useState(false);
+    const [showSpecialInput, setShowSpecialInput] = React.useState(false);
+    const [specialDayText, setSpecialDayText] = React.useState('');
+    const [showDutyOptions, setShowDutyOptions] = React.useState(false);
 
-    // Reset excuse options when modal closes or date changes
+    // Reset inline sub-panels when modal closes or date changes
     React.useEffect(() => {
-      if (!isOpen) setShowExcuseOptions(false);
-    }, [isOpen, selectedDate]);
+      if (!isOpen && !isSidebar) {
+        setShowExcuseOptions(false);
+        setShowSpecialInput(false);
+        setSpecialDayText('');
+        setShowDutyOptions(false);
+      } else if (isSidebar) {
+        setShowExcuseOptions(false);
+        setShowSpecialInput(false);
+        setSpecialDayText('');
+        setShowDutyOptions(false);
+      }
+    }, [isOpen, isSidebar, selectedDate]);
+
+    const activeWorkShiftForAlarm = React.useMemo(() => {
+      if (selectedException && selectedException.type !== 'DUTY' && selectedException.type !== 'OTHER') {
+        return null;
+      }
+      // Do not fall back to base shift hours if a DUTY exception references a deleted shift type
+      if (selectedException?.type === 'DUTY' && selectedException.shiftTypeId && !selectedShift?.shiftTypeId) {
+        return null;
+      }
+      if (selectedShift?.type === 'WORK' && selectedShift.startTime) {
+        return {
+          name: selectedException?.type === 'DUTY' ? selectedException.name : selectedShift.name,
+          startTime: selectedShift.startTime,
+          endTime: selectedShift.endTime,
+        };
+      }
+      return null;
+    }, [selectedException, selectedShift]);
+
+    const computedAlarm = React.useMemo(() => {
+      if (!activeWorkShiftForAlarm) return null;
+      return computeAlarmTime(activeWorkShiftForAlarm.startTime, alarmLeadMinutes);
+    }, [activeWorkShiftForAlarm, alarmLeadMinutes]);
+
+    const handleSaveSpecialDay = () => {
+      const trimmed = specialDayText.trim();
+      if (!trimmed) return;
+      onAddQuickException('OTHER', 1, { name: trimmed });
+      setShowSpecialInput(false);
+      setSpecialDayText('');
+    };
 
     const cardTouchStartY = React.useRef<number | null>(null);
 
@@ -1393,28 +1417,31 @@ const SelectedDayDetailCard = React.memo(
       }
     };
 
-    return (
-      <div
-        className={`shrink-0 px-3 transition-[opacity,transform] duration-200 ease-out ${
-          isOpen ? 'opacity-100 translate-y-0 pb-[calc(0.5rem+var(--sab))]' : 'opacity-0 translate-y-2 pointer-events-none h-0 overflow-hidden'
-        }`}
-      >
-        <div className="overflow-visible min-h-0">
-          <div>
-            {/* Regular Day Detail Card */}
-            <div
-              onTouchStart={handleCardTouchStart}
-              onTouchEnd={handleCardTouchEnd}
-              className="mt-2.5 bg-card rounded-3xl p-4 shadow-sm border border-slate-200/80 dark:border-slate-800"
-            >
+    const handleCardTouchCancel = () => {
+      cardTouchStartY.current = null;
+    };
+
+    const cardInner = (
+                <div
+                  onTouchStart={isSidebar ? undefined : handleCardTouchStart}
+                  onTouchEnd={isSidebar ? undefined : handleCardTouchEnd}
+                  onTouchCancel={isSidebar ? undefined : handleCardTouchCancel}
+                  className={
+                    isSidebar
+                      ? 'bg-card dark:bg-slate-900 rounded-3xl p-4 border border-slate-200/90 dark:border-slate-800 shadow-sm'
+                      : 'mt-2.5 bg-card dark:bg-slate-900 rounded-3xl p-3.5 sm:p-4 border border-slate-200 dark:border-slate-700/85 ring-1 ring-black/5 dark:ring-white/10 shadow-[0_16px_44px_-10px_rgba(15,23,42,0.28)] dark:shadow-[0_20px_52px_-10px_rgba(0,0,0,0.72)] pointer-events-auto max-h-[calc(100dvh-var(--sat)-var(--sab)-4.5rem)] overflow-y-auto'
+                  }
+                >
               {/* Drag Handle for Mobile Touch Devices */}
-              <div className="w-full pb-2 flex items-center justify-center cursor-grab active:cursor-grabbing sm:hidden">
-                <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
-              </div>
+              {!isSidebar && (
+                <div className="w-full pb-2 flex items-center justify-center cursor-grab active:cursor-grabbing sm:hidden">
+                  <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+                </div>
+              )}
 
               {/* Header Row: Title & Action/Close Buttons */}
               <div className="flex justify-between items-center mb-2.5 gap-2">
-                <h3 className="font-extrabold text-base sm:text-lg text-slate-900 dark:text-slate-100 truncate">
+                <h3 className={`font-extrabold text-slate-900 dark:text-slate-100 truncate ${isSidebar ? 'text-base' : 'text-base sm:text-lg'}`}>
                   {format(selectedDate, 'd MMMM yyyy, EEEE', { locale: dateLocale })}
                 </h3>
 
@@ -1445,13 +1472,15 @@ const SelectedDayDetailCard = React.memo(
                       <span>{t('go_to_today', 'Bugüne Git')}</span>
                     </button>
                   ) : null}
-                  <button
-                    onClick={onClose}
-                    title="Kapat"
-                    className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors active:scale-90 cursor-pointer touch-manipulation"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  {!isSidebar && (
+                    <button
+                      onClick={onClose}
+                      title="Kapat"
+                      className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors active:scale-90 cursor-pointer touch-manipulation"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1493,16 +1522,33 @@ const SelectedDayDetailCard = React.memo(
                       </p>
                     </div>
                   </div>
-                  <span
-                    style={{
-                      backgroundColor: `${customVacationColor}20`,
-                      color: customVacationColor,
-                      borderColor: `${customVacationColor}60`,
-                    }}
-                    className="text-[10px] sm:text-[11px] font-black px-2.5 py-1 rounded-full border shadow-2xs whitespace-nowrap"
-                  >
-                    🌴 Tatil Bloğu
-                  </span>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span
+                      style={{
+                        backgroundColor: `${customVacationColor}20`,
+                        color: customVacationColor,
+                        borderColor: `${customVacationColor}60`,
+                      }}
+                      className="text-[10px] sm:text-[11px] font-black px-2.5 py-1 rounded-full border shadow-2xs whitespace-nowrap"
+                    >
+                      🌴 Tatil Bloğu
+                    </span>
+                    {leaveVisual.type === 'SAVED' && !selectedException && onRemoveVacationBlock && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onRemoveVacationBlock(
+                            leaveVisual.formalStartDateStr,
+                            leaveVisual.formalEndDateStr
+                          )
+                        }
+                        className="text-[10px] font-extrabold text-rose-600 dark:text-rose-400 hover:underline flex items-center gap-0.5 cursor-pointer touch-manipulation"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>İzin Bloğunu Kaldır</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1576,8 +1622,10 @@ const SelectedDayDetailCard = React.memo(
                           <ShiftIcon icon={customVacationIcon} className="w-4 h-4 text-white" />
                         ) : selectedException.type === 'SICK' ? (
                           <ShiftIcon icon={customSickIcon || 'HeartPulse'} className="w-4 h-4 text-white" />
+                        ) : selectedException.type === 'EXCUSE' ? (
+                          <ShiftIcon icon={customExcuseIcon || 'CalendarCheck'} className="w-4 h-4 text-white" />
                         ) : selectedException.type === 'DUTY' ? (
-                          <Briefcase className="w-4 h-4" />
+                          <ShiftIcon icon={selectedShift?.icon || 'Briefcase'} className="w-4 h-4 text-white" />
                         ) : (
                           <Sparkles className="w-4 h-4" />
                         )}
@@ -1667,81 +1715,212 @@ const SelectedDayDetailCard = React.memo(
                   </div>
                 )}
 
+                {/* 1-Tap Shift Alarm Button */}
+                {activeWorkShiftForAlarm && computedAlarm && onSetShiftAlarm && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSetShiftAlarm(
+                          activeWorkShiftForAlarm.name,
+                          activeWorkShiftForAlarm.startTime,
+                          activeWorkShiftForAlarm.endTime
+                        )
+                      }
+                      className="w-full py-2 px-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/80 dark:border-indigo-800/70 text-indigo-700 dark:text-indigo-300 text-xs font-extrabold flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer touch-manipulation"
+                    >
+                      <AlarmClock className="w-4 h-4 shrink-0" />
+                      <span>
+                        Alarm Kur • {computedAlarm.formatted} ({alarmLeadMinutes} dk önce)
+                      </span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Global Action Buttons for Days without Exceptions */}
                 {!selectedException && (
-                  <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
-                    <button
-                      onClick={() => onAddQuickException('VACATION')}
-                      style={{
-                        backgroundColor: `${customVacationColor}15`,
-                        color: customVacationColor,
-                        borderColor: `${customVacationColor}40`,
-                      }}
-                      className="px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
-                      title="Bu güne senelik izin ekle"
-                    >
-                      <ShiftIcon icon={customVacationIcon} className="w-3.5 h-3.5" />
-                      <span>+ İzin</span>
-                    </button>
-
-                    <button
-                      onClick={() => onAddQuickException('SICK')}
-                      className="px-2.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 border border-rose-200/80 dark:border-rose-800 text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
-                      title="Bu güne rapor ekle"
-                    >
-                      <HeartPulse className="w-3.5 h-3.5" />
-                      <span>+ Rapor</span>
-                    </button>
-
-                    <button
-                      onClick={() => onAddQuickException('OTHER')}
-                      className="px-2.5 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 border border-purple-200/80 dark:border-purple-800 text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
-                      title="Bu güne özel gün / yıldönümü ekle"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>+ Özel Gün</span>
-                    </button>
-
-                    {showExcuseOptions ? (
-                      <div className="flex items-center space-x-1 bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200/80 dark:border-cyan-800 rounded-xl p-0.5 animate-in slide-in-from-right-4">
-                        <button
-                          onClick={() => { onAddQuickException('EXCUSE', 1); setShowExcuseOptions(false); }}
-                          className="px-2 py-1 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-[10px] font-bold transition-colors cursor-pointer touch-manipulation"
-                        >
-                          Tam Gün
-                        </button>
-                        <div className="w-px h-3 bg-cyan-200 dark:bg-cyan-800" />
-                        <button
-                          onClick={() => { onAddQuickException('EXCUSE', 0.5); setShowExcuseOptions(false); }}
-                          className="px-2 py-1 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-[10px] font-bold transition-colors cursor-pointer touch-manipulation"
-                        >
-                          Yarım
-                        </button>
-                        <div className="w-px h-3 bg-cyan-200 dark:bg-cyan-800" />
-                        <button
-                          onClick={() => { onAddQuickException('EXCUSE', 0.25); setShowExcuseOptions(false); }}
-                          className="px-2 py-1 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-[10px] font-bold transition-colors cursor-pointer touch-manipulation"
-                        >
-                          Saatlik
-                        </button>
-                      </div>
-                    ) : (
+                  <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
-                        onClick={() => setShowExcuseOptions(true)}
-                        className="px-2.5 py-1.5 rounded-xl bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 border border-cyan-200/80 dark:border-cyan-800 text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
-                        title="Bu güne mazeret izni ekle"
+                        onClick={() => onAddQuickException('VACATION')}
+                        style={{
+                          backgroundColor: `${customVacationColor}15`,
+                          color: customVacationColor,
+                          borderColor: `${customVacationColor}40`,
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
+                        title="Bu güne senelik izin ekle"
                       >
-                        <CalendarCheck className="w-3.5 h-3.5" />
-                        <span>+ Mazeret</span>
+                        <ShiftIcon icon={customVacationIcon} className="w-3.5 h-3.5" />
+                        <span>+ İzin</span>
                       </button>
+
+                      <button
+                        onClick={() => onAddQuickException('SICK')}
+                        className="px-2.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 border border-rose-200/80 dark:border-rose-800 text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
+                        title="Bu güne rapor ekle"
+                      >
+                        <HeartPulse className="w-3.5 h-3.5" />
+                        <span>+ Rapor</span>
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          setShowSpecialInput((v) => !v);
+                          setShowDutyOptions(false);
+                          setShowExcuseOptions(false);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 border border-purple-200/80 dark:border-purple-800 text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
+                        title="Bu güne özel gün / yıldönümü ekle"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>+ Özel Gün</span>
+                      </button>
+
+                      {workShiftTypes.length > 0 && (
+                        <button
+                          onClick={() => {
+                            setShowDutyOptions((v) => !v);
+                            setShowSpecialInput(false);
+                            setShowExcuseOptions(false);
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 border border-blue-200/80 dark:border-blue-800 text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
+                          title="Tek günlük vardiya değişimi veya ek mesai ekle"
+                        >
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
+                          <span>+ Mesai / Değiştir</span>
+                        </button>
+                      )}
+
+                      {showExcuseOptions ? (
+                        <div className="flex items-center space-x-1 bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200/80 dark:border-cyan-800 rounded-xl p-0.5 animate-in slide-in-from-right-4">
+                          <button
+                            onClick={() => { onAddQuickException('EXCUSE', 1); setShowExcuseOptions(false); }}
+                            className="px-2 py-1 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-[10px] font-bold transition-colors cursor-pointer touch-manipulation"
+                          >
+                            Tam Gün
+                          </button>
+                          <div className="w-px h-3 bg-cyan-200 dark:bg-cyan-800" />
+                          <button
+                            onClick={() => { onAddQuickException('EXCUSE', 0.5); setShowExcuseOptions(false); }}
+                            className="px-2 py-1 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-[10px] font-bold transition-colors cursor-pointer touch-manipulation"
+                          >
+                            Yarım
+                          </button>
+                          <div className="w-px h-3 bg-cyan-200 dark:bg-cyan-800" />
+                          <button
+                            onClick={() => { onAddQuickException('EXCUSE', 0.25); setShowExcuseOptions(false); }}
+                            className="px-2 py-1 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-[10px] font-bold transition-colors cursor-pointer touch-manipulation"
+                          >
+                            Saatlik
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setShowExcuseOptions(true);
+                            setShowSpecialInput(false);
+                            setShowDutyOptions(false);
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 border border-cyan-200/80 dark:border-cyan-800 text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
+                          title="Bu güne mazeret izni ekle"
+                        >
+                          <CalendarCheck className="w-3.5 h-3.5" />
+                          <span>+ Mazeret</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Inline Special Day / Note Input (replaces blocking window.prompt) */}
+                    {showSpecialInput && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleSaveSpecialDay();
+                        }}
+                        className="flex items-center gap-1.5 pt-1 animate-in fade-in"
+                      >
+                        <input
+                          type="text"
+                          value={specialDayText}
+                          onChange={(e) => setSpecialDayText(e.target.value)}
+                          placeholder="Özel gün adı (ör. Yıldönümü)"
+                          autoFocus
+                          maxLength={40}
+                          className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-purple-300 dark:border-purple-700 text-xs font-semibold text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-purple-500"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!specialDayText.trim()}
+                          className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-white text-xs font-bold cursor-pointer shrink-0"
+                        >
+                          Kaydet
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowSpecialInput(false);
+                            setSpecialDayText('');
+                          }}
+                          className="px-2 py-1.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer shrink-0"
+                        >
+                          İptal
+                        </button>
+                      </form>
+                    )}
+
+                    {/* Shift Swap / Overtime Quick Selector */}
+                    {showDutyOptions && workShiftTypes.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1 animate-in fade-in">
+                        {workShiftTypes.map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => {
+                              onAddQuickException('DUTY', 1, { shiftType: st });
+                              setShowDutyOptions(false);
+                            }}
+                            style={{
+                              backgroundColor: `${st.color}18`,
+                              color: st.color,
+                              borderColor: `${st.color}55`,
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1 cursor-pointer active:scale-95 transition-transform touch-manipulation"
+                          >
+                            <ShiftIcon icon={st.icon || 'Briefcase'} className="w-3 h-3" />
+                            <span>{st.name}</span>
+                            {st.startTime && <span className="opacity-75">{st.startTime}</span>}
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </div>
                 )}
               </div>
             </div>
-          </div>
-        </div>
-      </div>
+    );
+
+    if (isSidebar) {
+      return cardInner;
+    }
+
+    return (
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            key="selected-day-detail-card"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="absolute bottom-0 left-0 right-0 z-40 px-2.5 sm:px-3 pb-[calc(0.85rem+var(--sab))] pointer-events-none"
+          >
+            <div className="overflow-visible min-h-0 max-w-lg mx-auto">
+              <div>{cardInner}</div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     );
   }
 );
@@ -1771,9 +1950,45 @@ export const CalendarPage = () => {
     closeLeavePlanning,
     holidayHighlight,
     clearHolidayHighlight,
-  } = useAppStore();
+    alarmLeadMinutes,
+    theme,
+  } = useAppStore(
+    useShallow((state) => ({
+      calendarTheme: state.calendarTheme,
+      shiftDisplayMode: state.shiftDisplayMode,
+      selectedDate: state.selectedDate,
+      setSelectedDate: state.setSelectedDate,
+      leavePreview: state.leavePreview,
+      clearLeavePreview: state.clearLeavePreview,
+      isDayDetailOpen: state.isDayDetailOpen,
+      setIsDayDetailOpen: state.setIsDayDetailOpen,
+      isLeavePlanningOpen: state.isLeavePlanningOpen,
+      isLeavePlanningMinimized: state.isLeavePlanningMinimized,
+      restoreLeavePlanning: state.restoreLeavePlanning,
+      closeLeavePlanning: state.closeLeavePlanning,
+      holidayHighlight: state.holidayHighlight,
+      clearHolidayHighlight: state.clearHolidayHighlight,
+      alarmLeadMinutes: state.alarmLeadMinutes,
+      theme: state.theme,
+    }))
+  );
 
-  const initialMonthIndex = useMemo(() => {
+  const [todayStr, setTodayStr] = useState(() => formatToFullDateFast(new Date()));
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        const nowStr = formatToFullDateFast(new Date());
+        setTodayStr((prev) => (prev === nowStr ? prev : nowStr));
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
+
+  const todayDate = useMemo(() => parseISO(todayStr), [todayStr]);
+  const todayMonthKey = todayDate.getFullYear() * 12 + todayDate.getMonth();
+
+  const [currentMonthIndex, setCurrentMonthIndex] = useState(() => {
     const now = new Date();
     const targetDate = holidayHighlight ? parseISO(holidayHighlight.dateStr) : selectedDate;
     const diff =
@@ -1781,26 +1996,29 @@ export const CalendarPage = () => {
       (targetDate.getMonth() - now.getMonth());
     const idx = PAST_MONTHS + diff;
     return idx >= 0 && idx <= PAST_MONTHS + FUTURE_MONTHS ? idx : PAST_MONTHS;
-  }, [selectedDate, holidayHighlight]);
-
-  const [currentMonthIndex, setCurrentMonthIndex] = useState(initialMonthIndex);
+  });
   const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
   const [isTeamSelectorOpen, setIsTeamSelectorOpen] = useState(false);
   const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false);
-  const [pickerYear, setPickerYear] = useState(new Date().getFullYear());
+  const handleCloseMonthPicker = useCallback(() => setIsMonthPickerOpen(false), []);
+  useModalKeyboard(isMonthPickerOpen, handleCloseMonthPicker);
+  const [pickerYear, setPickerYear] = useState(() => new Date().getFullYear());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [containerHeight, setContainerHeight] = useState(0);
 
   const dateLocale = i18n.language.startsWith('tr') ? tr : enUS;
   const containerRef = useRef<HTMLDivElement>(null);
+  const containerHeightRef = useRef(0);
   const currentMonthIndexRef = useRef(currentMonthIndex);
   currentMonthIndexRef.current = currentMonthIndex;
 
   const isProgrammaticScroll = useRef(false);
-  const scrollTimer = useRef<number | null>(null);
-  const animationFrameRef = useRef<number | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const snapRestoreRafRef = useRef<number | null>(null);
+  const programmaticResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Generate continuous list of months around base month
-  const baseMonth = useMemo(() => startOfMonth(new Date()), []);
+  const baseMonth = useMemo(() => startOfMonth(todayDate), [todayDate]);
   const months = useMemo(() => {
     const list: Date[] = [];
     for (let i = -PAST_MONTHS; i <= FUTURE_MONTHS; i++) {
@@ -1810,6 +2028,8 @@ export const CalendarPage = () => {
   }, [baseMonth]);
 
   const currentVisibleMonth = months[currentMonthIndex] || baseMonth;
+  const currentMonthKey =
+    currentVisibleMonth.getFullYear() * 12 + currentVisibleMonth.getMonth();
 
   // Dynamically compute available years based on the continuous month stream
   const availableYears = useMemo(() => {
@@ -1825,53 +2045,102 @@ export const CalendarPage = () => {
     );
   }, [dateLocale]);
 
-  // Generate continuous stream of unique weeks (every date appears EXACTLY ONCE!)
-  const { allWeeks, monthWeekIndexMap, weekToMonthMap } = useMemo(() => {
-    const firstMonth = months[0];
-    const lastMonth = months[months.length - 1];
+  // Lazy static week descriptor generator + sorted month anchor list for O(log N) lookup
+  const { totalWeeks, rangeStartUtcMs, monthWeekIndexMap, monthWeekAnchors, getStaticWeek } =
+    useMemo(() => {
+      const firstMonth = months[0];
+      const lastMonth = months[months.length - 1];
 
-    const rangeStart = startOfWeek(startOfMonth(firstMonth), { weekStartsOn: 1 });
-    const rangeEnd = endOfWeek(endOfMonth(lastMonth), { weekStartsOn: 1 });
+      const rangeStart = startOfWeek(startOfMonth(firstMonth), { weekStartsOn: 1 });
+      const rangeEnd = endOfWeek(endOfMonth(lastMonth), { weekStartsOn: 1 });
 
-    const totalDays = eachDayOfInterval({ start: rangeStart, end: rangeEnd });
+      const startUtc = Date.UTC(
+        rangeStart.getFullYear(),
+        rangeStart.getMonth(),
+        rangeStart.getDate()
+      );
+      const endUtc = Date.UTC(rangeEnd.getFullYear(), rangeEnd.getMonth(), rangeEnd.getDate());
+      const numWeeks = Math.round((endUtc - startUtc) / MS_PER_WEEK) + 1;
 
-    const weeks: Date[][] = [];
-    for (let i = 0; i < totalDays.length; i += 7) {
-      weeks.push(totalDays.slice(i, i + 7));
-    }
+      const mWeekMap = new Map<number, number>();
+      const anchors: { monthIdx: number; weekIdx: number }[] = [];
 
-    const mWeekMap = new Map<number, number>();
-    const wMonthMap = new Map<number, number>();
+      months.forEach((m, mIdx) => {
+        const mStart = startOfMonth(m);
+        const mStartWeek = startOfWeek(mStart, { weekStartsOn: 1 });
+        const mStartWeekUtc = Date.UTC(
+          mStartWeek.getFullYear(),
+          mStartWeek.getMonth(),
+          mStartWeek.getDate()
+        );
+        const wIdx = Math.round((mStartWeekUtc - startUtc) / MS_PER_WEEK);
+        if (wIdx >= 0 && wIdx < numWeeks) {
+          mWeekMap.set(mIdx, wIdx);
+          anchors.push({ monthIdx: mIdx, weekIdx: wIdx });
+        }
+      });
 
-    months.forEach((m, mIdx) => {
-      const mStart = startOfMonth(m);
-      const mStartWeekTime = startOfWeek(mStart, { weekStartsOn: 1 }).getTime();
-      const wIdx = weeks.findIndex((w) => w[0].getTime() === mStartWeekTime);
-      if (wIdx !== -1) {
-        mWeekMap.set(mIdx, wIdx);
-        wMonthMap.set(wIdx, mIdx);
-      }
-    });
+      const staticWeekCache = new Map<
+        number,
+        { utcMs: number; dayStr: string; dayNumber: string; monthKey: number }[]
+      >();
+      const resolveStaticWeek = (wIdx: number) => {
+        const cached = staticWeekCache.get(wIdx);
+        if (cached) return cached;
+        const weekStartUtc = startUtc + wIdx * MS_PER_WEEK;
+        const days: { utcMs: number; dayStr: string; dayNumber: string; monthKey: number }[] =
+          new Array(7);
+        for (let d = 0; d < 7; d++) {
+          const utcMs = weekStartUtc + d * MS_PER_DAY;
+          const utcDate = new Date(utcMs);
+          const y = utcDate.getUTCFullYear();
+          const m = utcDate.getUTCMonth();
+          const dayNum = utcDate.getUTCDate();
+          const dayStr = `${y}-${String(m + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+          days[d] = {
+            utcMs,
+            dayStr,
+            dayNumber: String(dayNum),
+            monthKey: y * 12 + m,
+          };
+        }
+        staticWeekCache.set(wIdx, days);
+        return days;
+      };
 
-    return { allWeeks: weeks, monthWeekIndexMap: mWeekMap, weekToMonthMap: wMonthMap };
-  }, [months]);
+      return {
+        totalWeeks: numWeeks,
+        rangeStartUtcMs: startUtc,
+        monthWeekIndexMap: mWeekMap,
+        monthWeekAnchors: anchors,
+        getStaticWeek: resolveStaticWeek,
+      };
+    }, [months]);
 
-  // Batched Live Query for all DB entities including Shift Types
-  const dbData = useLiveQuery(async () => {
-    const [activePatterns, patterns, exceptions, shiftTypes] = await Promise.all([
+  const [virtualRange, setVirtualRange] = useState<{ start: number; end: number }>(() =>
+    computeVirtualWindow(monthWeekIndexMap.get(currentMonthIndex) ?? 0, totalWeeks, 6, 8)
+  );
+  const virtualRangeRef = useRef(virtualRange);
+  virtualRangeRef.current = virtualRange;
+
+  // Split live queries so exception edits never re-read patterns/shiftTypes
+  const scheduleMeta = useLiveQuery(async () => {
+    const [activePatterns, shiftTypes] = await Promise.all([
       db.activePatterns.toArray(),
-      db.patterns.toArray(),
-      db.exceptions.toArray(),
       db.shiftTypes.toArray(),
     ]);
-    return { activePatterns, patterns, exceptions, shiftTypes };
+    const activePatternObj = activePatterns[0];
+    const activeId = activePatternObj?.patternId;
+    const currentPattern = activeId ? await db.patterns.get(activeId) : undefined;
+    return { activePatternObj, currentPattern, shiftTypes };
   }, []);
 
-  const isLoadingData = dbData === undefined;
-  const activePatterns = dbData?.activePatterns;
-  const patterns = dbData?.patterns;
-  const exceptions = dbData?.exceptions;
-  const shiftTypes = dbData?.shiftTypes;
+  const exceptions = useLiveQuery(() => db.exceptions.toArray(), []);
+
+  const isLoadingData = scheduleMeta === undefined || exceptions === undefined;
+  const activePatternObj = scheduleMeta?.activePatternObj;
+  const currentPattern = scheduleMeta?.currentPattern;
+  const shiftTypes = scheduleMeta?.shiftTypes;
 
   // O(1) Lookup Map for all user-customized Shift Types
   const shiftTypesMap = useMemo(() => {
@@ -1930,77 +2199,101 @@ export const CalendarPage = () => {
   const customSickName = sickShiftType?.name || 'Rapor';
 
   const customExcuseColor = excuseShiftType?.color || '#06b6d4';
+  const customExcuseIcon = excuseShiftType?.icon || 'CalendarCheck';
   const customExcuseName = excuseShiftType?.name || 'Mazeret';
 
-  const activePatternObj = activePatterns?.[0];
-  const currentPattern = useMemo(
-    () => patterns?.find((p) => p.id === activePatternObj?.patternId),
-    [patterns, activePatternObj?.patternId]
+  const workShiftTypes = useMemo(
+    () => (shiftTypes || []).filter((st) => st.type === 'WORK' && !st.systemCategory),
+    [shiftTypes]
   );
+
+  const resolvedCycle = useMemo(
+    () => resolvePatternCycle(currentPattern, shiftTypesMap),
+    [currentPattern, shiftTypesMap]
+  );
+
+  const activeStartUtcMs = useMemo(
+    () => (activePatternObj?.startDate ? parseDateStrUtcMs(activePatternObj.startDate) : null),
+    [activePatternObj?.startDate]
+  );
+
+  const holidayHighlightSet = useMemo(() => {
+    if (!holidayHighlight?.dates || holidayHighlight.dates.length === 0) return null;
+    return new Set(holidayHighlight.dates);
+  }, [holidayHighlight]);
+  const holidayHighlightDateStr = holidayHighlight?.dateStr;
+  const holidayHighlightType = holidayHighlight?.type;
+  const holidayHighlightIsRange = (holidayHighlight?.dates?.length || 0) > 1;
+
+  // Key vacation dates so non-vacation exception edits never re-run groupVacationBlocks
+  const vacationDatesKey = useMemo(() => {
+    if (!exceptions) return '';
+    const dates: string[] = [];
+    for (let i = 0; i < exceptions.length; i++) {
+      if (exceptions[i].type === 'VACATION') {
+        dates.push(exceptions[i].date);
+      }
+    }
+    return dates.sort().join(',');
+  }, [exceptions]);
+
+  const vacationExceptions = useMemo<ShiftException[]>(() => {
+    if (!vacationDatesKey) return [];
+    return vacationDatesKey.split(',').map((date) => ({
+      id: `vac-${date}`,
+      date,
+      type: 'VACATION',
+      name: '',
+      color: '',
+    }));
+  }, [vacationDatesKey]);
 
   const exceptionsMap = useMemo(() => {
     const map = new Map<string, ShiftException>();
     if (exceptions) {
       for (const ex of exceptions) {
-        map.set(ex.date, ex);
+        if (ex.type === 'SICK') {
+          map.set(ex.date, { ...ex, color: customSickColor, name: customSickName });
+        } else if (ex.type === 'EXCUSE') {
+          map.set(ex.date, {
+            ...ex,
+            color: customExcuseColor,
+            name:
+              ex.weight === 0.5
+                ? `Yarım Gün ${customExcuseName}`
+                : ex.weight === 0.25
+                ? `Saatlik ${customExcuseName}`
+                : customExcuseName,
+          });
+        } else if (ex.type === 'DUTY' && ex.shiftTypeId) {
+          const matchedType = shiftTypesMap.get(ex.shiftTypeId);
+          map.set(
+            ex.date,
+            matchedType
+              ? { ...ex, color: matchedType.color, name: matchedType.name }
+              : ex
+          );
+        } else {
+          map.set(ex.date, ex);
+        }
       }
     }
     return map;
-  }, [exceptions]);
+  }, [exceptions, customSickColor, customSickName, customExcuseColor, customExcuseName, shiftTypesMap]);
 
-  // Contiguous saved vacations mapping (groups multi-day vacation records, bridges Sundays & includes Preceding/Succeeding Offs)
+  // Contiguous saved vacations mapping (shared groupVacationBlocks helper, bridges Sundays & Official Holidays)
   const savedVacationsMap = useMemo(() => {
     const map = new Map<string, LeaveRangeVisualInfo>();
-    if (!exceptions) return map;
-
-    const vacationExceptions = exceptions
-      .filter((e) => e.type === 'VACATION')
-      .sort((a, b) => a.date.localeCompare(b.date));
-
     if (vacationExceptions.length === 0) return map;
 
-    // 1. Group contiguous vacation days bridging over Sundays and Official Holidays
-    const groups: { formalStartDateStr: string; formalEndDateStr: string; exceptionDates: string[] }[] = [];
-    let currentGroup: string[] = [];
+    const blocks = groupVacationBlocks(vacationExceptions);
+    if (blocks.length === 0) return map;
 
-    for (let i = 0; i < vacationExceptions.length; i++) {
-      const currStr = vacationExceptions[i].date;
-      if (currentGroup.length === 0) {
-        currentGroup.push(currStr);
-      } else {
-        const prevDate = parseISO(currentGroup[currentGroup.length - 1]);
-        const currDate = parseISO(currStr);
-
-        let isBridge = true;
-        let checkDate = addDays(prevDate, 1);
-        while (checkDate < currDate) {
-          if (!isSunday(checkDate) && !isOfficialHoliday(checkDate)) {
-            isBridge = false;
-            break;
-          }
-          checkDate = addDays(checkDate, 1);
-        }
-
-        if (isBridge) {
-          currentGroup.push(currStr);
-        } else {
-          groups.push({
-            formalStartDateStr: currentGroup[0],
-            formalEndDateStr: currentGroup[currentGroup.length - 1],
-            exceptionDates: [...currentGroup],
-          });
-          currentGroup = [currStr];
-        }
-      }
-    }
-
-    if (currentGroup.length > 0) {
-      groups.push({
-        formalStartDateStr: currentGroup[0],
-        formalEndDateStr: currentGroup[currentGroup.length - 1],
-        exceptionDates: [...currentGroup],
-      });
-    }
+    const groups = blocks.map((b) => ({
+      formalStartDateStr: b.startDate,
+      formalEndDateStr: b.endDate,
+      exceptionDates: b.dates,
+    }));
 
     // 2. For each formal group, extend with Preceding & Succeeding Offs and populate all days
     for (const grp of groups) {
@@ -2065,7 +2358,7 @@ export const CalendarPage = () => {
     }
 
     return map;
-  }, [exceptions, currentPattern, activePatternObj, customVacationName]);
+  }, [vacationExceptions, currentPattern, activePatternObj, customVacationName]);
 
   // Preview days mapping (when leavePreview is active)
   const previewDaysMap = useMemo(() => {
@@ -2132,219 +2425,321 @@ export const CalendarPage = () => {
     return map;
   }, [leavePreview, customVacationName]);
 
-  // Pre-calculate shift, holiday, and leave data for all unique weeks in window
-  const weeksData = useMemo(() => {
-    return allWeeks.map((week) => {
-      return week.map((day) => {
-        const dayStr = formatToFullDateFast(day);
-        const dayNumber = String(day.getDate());
-        const exception = exceptionsMap.get(dayStr);
-        const rawShiftDay =
-          activePatternObj && currentPattern
-            ? getShiftForDate(day, currentPattern as any, activePatternObj.startDate)
-            : null;
-        const shiftDay = resolveShiftDayWithTypes(rawShiftDay, shiftTypesMap);
-        const holidayDetail = getHolidayDetail(day);
-        const holidayColors = holidayDetail ? getHolidayBadgeColors(holidayDetail.type) : null;
-        const leaveVisual = previewDaysMap.get(dayStr) || savedVacationsMap.get(dayStr) || null;
+  // Lazily compute shift, holiday, and leave data ONLY for the mounted virtual window
+  const visibleWeeksData = useMemo(() => {
+    if (totalWeeks <= 0 || virtualRange.end < virtualRange.start) return [];
+    const start = Math.max(0, virtualRange.start);
+    const end = Math.min(totalWeeks - 1, virtualRange.end);
+    const rows: { wIdx: number; key: string; days: WeekDayItem[] }[] = [];
 
-        return {
-          day,
-          dayStr,
-          dayNumber,
+    for (let wIdx = start; wIdx <= end; wIdx++) {
+      const staticDays = getStaticWeek(wIdx);
+      const days: WeekDayItem[] = new Array(7);
+
+      for (let d = 0; d < 7; d++) {
+        const sd = staticDays[d];
+        const exception = exceptionsMap.get(sd.dayStr);
+        const baseShiftDay =
+          activeStartUtcMs !== null && resolvedCycle.length > 0
+            ? getShiftForUtcDay(sd.utcMs, resolvedCycle, activeStartUtcMs)
+            : null;
+        const dutyShiftType =
+          exception?.type === 'DUTY' && exception.shiftTypeId
+            ? shiftTypesMap.get(exception.shiftTypeId)
+            : undefined;
+        const shiftDay: ShiftDay | null = dutyShiftType
+          ? {
+              dayIndex: baseShiftDay?.dayIndex ?? 1,
+              type: dutyShiftType.type,
+              name: dutyShiftType.name,
+              color: dutyShiftType.color,
+              startTime: dutyShiftType.startTime,
+              endTime: dutyShiftType.endTime,
+              icon: dutyShiftType.icon,
+              shiftTypeId: dutyShiftType.id,
+            }
+          : baseShiftDay;
+        const holidayDetail = getHolidayDetailByDateStr(sd.dayStr);
+        const holidayColors = holidayDetail ? getHolidayBadgeColors(holidayDetail.type) : null;
+        const leaveVisual =
+          previewDaysMap.get(sd.dayStr) || savedVacationsMap.get(sd.dayStr) || null;
+
+        days[d] = {
+          dayStr: sd.dayStr,
+          dayNumber: sd.dayNumber,
+          monthKey: sd.monthKey,
           exception,
           shiftDay,
           holidayDetail,
           holidayColors,
           leaveVisual,
         };
-      });
+      }
+
+      rows.push({ wIdx, key: staticDays[0].dayStr, days });
+    }
+
+    return rows;
+  }, [
+    totalWeeks,
+    virtualRange.start,
+    virtualRange.end,
+    getStaticWeek,
+    exceptionsMap,
+    activeStartUtcMs,
+    resolvedCycle,
+    shiftTypesMap,
+    previewDaysMap,
+    savedVacationsMap,
+  ]);
+
+  const selectedDateStr = useMemo(() => formatToFullDateFast(selectedDate), [selectedDate]);
+  const selectedUtcMs = useMemo(
+    () => Date.UTC(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate()),
+    [selectedDate]
+  );
+
+  const scheduleSnapRestore = useCallback((el: HTMLDivElement) => {
+    if (snapRestoreRafRef.current !== null) {
+      cancelAnimationFrame(snapRestoreRafRef.current);
+    }
+    snapRestoreRafRef.current = requestAnimationFrame(() => {
+      snapRestoreRafRef.current = null;
+      if (containerRef.current === el) {
+        el.style.scrollSnapType = 'y mandatory';
+      }
+      isProgrammaticScroll.current = false;
     });
-  }, [allWeeks, activePatternObj, currentPattern, exceptionsMap, previewDaysMap, savedVacationsMap, shiftTypesMap]);
+  }, []);
 
-  const todayStr = useMemo(() => formatToFullDateFast(new Date()), []);
-  const selectedDateStr = formatToFullDateFast(selectedDate);
+  const recenterWindowOnWeek = useCallback(
+    (topWeek: number, forceSync = false) => {
+      const next = computeVirtualWindow(topWeek, totalWeeks, 6, 8);
+      const current = virtualRangeRef.current;
+      if (next.start === current.start && next.end === current.end) return;
 
-  // Compute active month from container scroll position using exact DOM offsetTop
+      if (forceSync) {
+        virtualRangeRef.current = next;
+        setVirtualRange(next);
+      } else {
+        virtualRangeRef.current = next;
+        React.startTransition(() => {
+          setVirtualRange(next);
+        });
+      }
+    },
+    [totalWeeks]
+  );
+
+  const updateVirtualWindowForWeek = useCallback(
+    (topWeek: number, forceSync = false) => {
+      const current = virtualRangeRef.current;
+      const clampedTop = Math.max(0, Math.min(Math.max(0, totalWeeks - 1), Math.floor(topWeek)));
+      const needsUpdate =
+        (clampedTop < current.start + 3 && current.start > 0) ||
+        (clampedTop + 6 > current.end - 3 && current.end < totalWeeks - 1) ||
+        current.end >= totalWeeks;
+
+      if (!needsUpdate) return;
+
+      const next = computeVirtualWindow(clampedTop, totalWeeks, 6, 8);
+      if (next.start === current.start && next.end === current.end) return;
+
+      const overlaps = next.start <= current.end && next.end >= current.start;
+      if (forceSync || !overlaps) {
+        virtualRangeRef.current = next;
+        setVirtualRange(next);
+      } else {
+        virtualRangeRef.current = next;
+        React.startTransition(() => {
+          setVirtualRange(next);
+        });
+      }
+    },
+    [totalWeeks]
+  );
+
+  const getCurrentTopWeek = useCallback(() => {
+    const container = containerRef.current;
+    const h = containerHeightRef.current || container?.clientHeight || 0;
+    if (!container || h <= 0) return monthWeekIndexMap.get(currentMonthIndexRef.current) ?? 0;
+    return Math.round((container.scrollTop * 6) / h);
+  }, [monthWeekIndexMap]);
+
+  // O(log N) binary search over sorted month anchors to compute active month from scroll position
   const updateActiveMonthFromScroll = useCallback(() => {
     const container = containerRef.current;
-    if (!container) return;
+    const h = containerHeightRef.current || container?.clientHeight || 0;
+    if (!container || h <= 0 || monthWeekAnchors.length === 0) return;
 
-    const scrollTop = container.scrollTop;
-    const clientHeight = container.clientHeight || 1;
-    const fallbackRowHeight = clientHeight / 6;
+    const currentWeekIdx = Math.round((container.scrollTop * 6) / h);
 
-    let bestIdx = currentMonthIndexRef.current;
-    let minDiff = Infinity;
-
-    for (let i = 0; i < months.length; i++) {
-      const wIdx = monthWeekIndexMap.get(i);
-      if (wIdx !== undefined) {
-        const targetElement = container.children[wIdx] as HTMLElement | undefined;
-        const targetTop = targetElement
-          ? targetElement.offsetTop
-          : Math.round(wIdx * fallbackRowHeight);
-        const diff = Math.abs(targetTop - scrollTop);
-        if (diff < minDiff) {
-          minDiff = diff;
-          bestIdx = i;
-        }
+    let lo = 0;
+    let hi = monthWeekAnchors.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (monthWeekAnchors[mid].weekIdx < currentWeekIdx) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
       }
     }
 
-    if (bestIdx !== currentMonthIndexRef.current) {
-      currentMonthIndexRef.current = bestIdx;
-      setCurrentMonthIndex(bestIdx);
+    let bestAnchor = monthWeekAnchors[lo];
+    if (lo > 0) {
+      const prevAnchor = monthWeekAnchors[lo - 1];
+      if (
+        Math.abs(prevAnchor.weekIdx - currentWeekIdx) <=
+        Math.abs(bestAnchor.weekIdx - currentWeekIdx)
+      ) {
+        bestAnchor = prevAnchor;
+      }
     }
-  }, [monthWeekIndexMap, months.length]);
 
-  // Initial scroll position pin on current month
+    if (bestAnchor.monthIdx !== currentMonthIndexRef.current) {
+      currentMonthIndexRef.current = bestAnchor.monthIdx;
+      setCurrentMonthIndex(bestAnchor.monthIdx);
+    }
+  }, [monthWeekAnchors]);
+
+  // Synchronous initial measurement + ResizeObserver (re-renders only on > 1px delta)
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-  const targetWeekIdx = monthWeekIndexMap.get(currentMonthIndexRef.current);
-    if (targetWeekIdx !== undefined && container.clientHeight > 0) {
-      const targetElement = container.children[targetWeekIdx] as HTMLElement | undefined;
-      container.scrollTop = targetElement
-        ? targetElement.offsetTop
-        : Math.round(targetWeekIdx * (container.clientHeight / 6));
-    }
-  }, [monthWeekIndexMap]);
+    const syncHeight = (h: number) => {
+      const rounded = Math.round(h);
+      if (rounded > 0 && Math.abs(rounded - containerHeightRef.current) > 1) {
+        containerHeightRef.current = rounded;
+        setContainerHeight(rounded);
+      }
+    };
 
-  // Safety timer for initial scroll positioning
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-  const targetWeekIdx = monthWeekIndexMap.get(currentMonthIndexRef.current);
-    if (targetWeekIdx !== undefined) {
-      const timer = setTimeout(() => {
-        if (container && container.clientHeight > 0) {
-          const targetElement = container.children[targetWeekIdx] as HTMLElement | undefined;
-          container.scrollTop = targetElement
-            ? targetElement.offsetTop
-            : Math.round(targetWeekIdx * (container.clientHeight / 6));
-        }
-      }, 50);
-      return () => clearTimeout(timer);
-    }
-  }, [monthWeekIndexMap]);
-
-  // Stable re-anchoring when container height changes (detail card open/close, screen resize, orientation)
-  const lastObservedHeightRef = useRef<number>(0);
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+    syncHeight(container.clientHeight);
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        const newHeight = Math.round(entry.contentRect.height);
-        if (newHeight <= 0) continue;
-
-        const prevHeight = lastObservedHeightRef.current;
-        lastObservedHeightRef.current = newHeight;
-
-        // Skip initial zero measurement
-        if (prevHeight === 0) continue;
-
-        // Only handle meaningful height changes (e.g. card toggling or window resize)
-        if (Math.abs(prevHeight - newHeight) > 2) {
-          if (isProgrammaticScroll.current) return;
-
-          const activeIdx = currentMonthIndexRef.current;
-          const targetWeekIdx = monthWeekIndexMap.get(activeIdx);
-          if (targetWeekIdx !== undefined) {
-            isProgrammaticScroll.current = true;
-            container.style.scrollSnapType = 'none';
-
-            const targetElement = container.children[targetWeekIdx] as HTMLElement | undefined;
-            const targetTop = targetElement
-              ? targetElement.offsetTop
-              : Math.round(targetWeekIdx * (newHeight / 6));
-
-            container.scrollTop = targetTop;
-
-            setTimeout(() => {
-              if (containerRef.current) {
-                containerRef.current.style.scrollSnapType = 'y mandatory';
-              }
-              isProgrammaticScroll.current = false;
-            }, 60);
-          }
-        }
+        syncHeight(entry.contentRect.height);
       }
     });
 
     ro.observe(container);
     return () => ro.disconnect();
-  }, [monthWeekIndexMap]);
+  }, []);
 
-  // Automatic smart scrolling when leavePreview is set
+  // Re-anchor scrollTop AFTER React commits updated totalScrollHeight & sentinel positions
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container || containerHeight <= 0) return;
+
+    const targetWeekIdx = monthWeekIndexMap.get(currentMonthIndexRef.current);
+    if (targetWeekIdx === undefined) return;
+
+    isProgrammaticScroll.current = true;
+    container.style.scrollSnapType = 'none';
+    container.scrollTop = getRowTop(targetWeekIdx, containerHeight);
+    scheduleSnapRestore(container);
+  }, [containerHeight, monthWeekIndexMap, scheduleSnapRestore]);
+
+  // Cleanup pending timers / rAFs on unmount
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+      if (snapRestoreRafRef.current !== null) cancelAnimationFrame(snapRestoreRafRef.current);
+      if (programmaticResetTimerRef.current !== null) {
+        clearTimeout(programmaticResetTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Automatic smart scrolling when leavePreview is set (O(1) DST-safe week lookup)
   useEffect(() => {
     if (!leavePreview) return;
     const container = containerRef.current;
     if (!container) return;
 
-    const targetWeekIdx = allWeeks.findIndex((week) =>
-      week.some((d) => formatToFullDateFast(d) === leavePreview.startDateStr)
-    );
+    const targetWeekIdx = dateStrToWeekIdx(leavePreview.startDateStr, rangeStartUtcMs, totalWeeks);
+    if (targetWeekIdx === -1) return;
 
-    if (targetWeekIdx !== -1) {
-      const timer = setTimeout(() => {
-        if (container) {
-          const targetElement = container.children[targetWeekIdx] as HTMLElement | undefined;
-          if (targetElement) {
-            isProgrammaticScroll.current = true;
-            container.scrollTo({
-              top: targetElement.offsetTop,
-              behavior: 'smooth',
-            });
-            setTimeout(() => {
-              isProgrammaticScroll.current = false;
-              updateActiveMonthFromScroll();
-            }, 400);
-          }
+    const timer = setTimeout(() => {
+      const h = containerHeightRef.current || container.clientHeight;
+      if (h <= 0) {
+        recenterWindowOnWeek(targetWeekIdx, true);
+        return;
+      }
+
+      const topWeek = Math.round((container.scrollTop * 6) / h);
+      const targetTop = getRowTop(targetWeekIdx, h);
+      isProgrammaticScroll.current = true;
+
+      if (Math.abs(targetWeekIdx - topWeek) > 12) {
+        recenterWindowOnWeek(targetWeekIdx, true);
+        container.style.scrollSnapType = 'none';
+        container.scrollTop = targetTop;
+        scheduleSnapRestore(container);
+        updateActiveMonthFromScroll();
+      } else {
+        container.scrollTo({ top: targetTop, behavior: 'smooth' });
+        if (programmaticResetTimerRef.current !== null) {
+          clearTimeout(programmaticResetTimerRef.current);
         }
-      }, 60);
+        programmaticResetTimerRef.current = setTimeout(() => {
+          programmaticResetTimerRef.current = null;
+          isProgrammaticScroll.current = false;
+          updateActiveMonthFromScroll();
+          recenterWindowOnWeek(getCurrentTopWeek(), false);
+        }, 450);
+      }
+    }, 60);
 
-      return () => clearTimeout(timer);
-    }
-  }, [leavePreview, allWeeks, updateActiveMonthFromScroll]);
+    return () => clearTimeout(timer);
+  }, [
+    leavePreview,
+    rangeStartUtcMs,
+    totalWeeks,
+    recenterWindowOnWeek,
+    scheduleSnapRestore,
+    updateActiveMonthFromScroll,
+    getCurrentTopWeek,
+  ]);
 
-  // Handle active month synchronization on scroll
+  // Handle active month synchronization & hysteresis windowing on scroll
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     const handleScroll = () => {
       if (isProgrammaticScroll.current) return;
+      if (scrollRafRef.current !== null) return;
 
-      // Immediately update active month when crossing midpoint during swipe/momentum
-      updateActiveMonthFromScroll();
-
-      if (scrollTimer.current !== null) {
-        clearTimeout(scrollTimer.current);
-      }
-      scrollTimer.current = window.setTimeout(() => {
-        if (!isProgrammaticScroll.current) {
-          updateActiveMonthFromScroll();
-        }
-      }, 50);
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        if (isProgrammaticScroll.current) return;
+        updateActiveMonthFromScroll();
+        updateVirtualWindowForWeek(getCurrentTopWeek());
+      });
     };
 
     const handleScrollEnd = () => {
-      if (!isProgrammaticScroll.current) {
-        updateActiveMonthFromScroll();
+      if (programmaticResetTimerRef.current !== null) {
+        clearTimeout(programmaticResetTimerRef.current);
+        programmaticResetTimerRef.current = null;
       }
+      isProgrammaticScroll.current = false;
+      updateActiveMonthFromScroll();
+      recenterWindowOnWeek(getCurrentTopWeek(), false);
     };
 
     const handleInteraction = () => {
-      if (animationFrameRef.current !== null) {
-        cancelAnimationFrame(animationFrameRef.current);
-        animationFrameRef.current = null;
+      if (programmaticResetTimerRef.current !== null) {
+        clearTimeout(programmaticResetTimerRef.current);
+        programmaticResetTimerRef.current = null;
       }
-      if (containerRef.current) {
+      if (snapRestoreRafRef.current !== null) {
+        cancelAnimationFrame(snapRestoreRafRef.current);
+        snapRestoreRafRef.current = null;
+      }
+      if (containerRef.current && containerRef.current.style.scrollSnapType === 'none') {
         containerRef.current.style.scrollSnapType = 'y mandatory';
       }
       isProgrammaticScroll.current = false;
@@ -2360,16 +2755,14 @@ export const CalendarPage = () => {
       container.removeEventListener('scrollend', handleScrollEnd);
       container.removeEventListener('touchstart', handleInteraction);
       container.removeEventListener('wheel', handleInteraction);
-      if (scrollTimer.current !== null) {
-        clearTimeout(scrollTimer.current);
-      }
-      if (animationFrameRef.current !== null) {
-        cancelAnimationFrame(animationFrameRef.current);
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
       }
     };
-  }, [updateActiveMonthFromScroll]);
+  }, [updateActiveMonthFromScroll, updateVirtualWindowForWeek, recenterWindowOnWeek, getCurrentTopWeek]);
 
-  // Smooth programmatic scroll to month with fluid gliding animation
+  // Distance-aware scrollToMonth: native compositor smooth scroll for <=2 months, instant jump for >2
   const scrollToMonth = useCallback(
     (index: number, smooth: boolean = true) => {
       if (index < 0 || index >= months.length) return;
@@ -2379,105 +2772,88 @@ export const CalendarPage = () => {
       const targetWeekIdx = monthWeekIndexMap.get(index);
       if (targetWeekIdx === undefined) return;
 
-      if (animationFrameRef.current !== null) {
-        cancelAnimationFrame(animationFrameRef.current);
-        animationFrameRef.current = null;
+      if (programmaticResetTimerRef.current !== null) {
+        clearTimeout(programmaticResetTimerRef.current);
+        programmaticResetTimerRef.current = null;
+      }
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+      if (snapRestoreRafRef.current !== null) {
+        cancelAnimationFrame(snapRestoreRafRef.current);
+        snapRestoreRafRef.current = null;
       }
 
-      if (scrollTimer.current !== null) {
-        clearTimeout(scrollTimer.current);
-        scrollTimer.current = null;
-      }
-
-      isProgrammaticScroll.current = true;
+      const monthDistance = Math.abs(index - currentMonthIndexRef.current);
       currentMonthIndexRef.current = index;
       setCurrentMonthIndex(index);
 
-      const getTargetScrollTop = () => {
-        const targetElement = container.children[targetWeekIdx] as HTMLElement | undefined;
-        return targetElement
-          ? targetElement.offsetTop
-          : Math.round(targetWeekIdx * (container.clientHeight / 6));
-      };
-
-      const targetScrollTop = getTargetScrollTop();
-
-      if (!smooth) {
-        container.style.scrollSnapType = 'none';
-        container.scrollTop = targetScrollTop;
-        container.style.scrollSnapType = 'y mandatory';
+      const h = containerHeightRef.current || container.clientHeight;
+      if (h <= 0) {
+        recenterWindowOnWeek(targetWeekIdx, true);
         isProgrammaticScroll.current = false;
         return;
       }
 
-      container.style.scrollSnapType = 'none';
-      const startScrollTop = container.scrollTop;
-      const initialDistance = targetScrollTop - startScrollTop;
+      const targetScrollTop = getRowTop(targetWeekIdx, h);
+      isProgrammaticScroll.current = true;
 
-      if (Math.abs(initialDistance) < 2) {
-        container.scrollTop = targetScrollTop;
-        container.style.scrollSnapType = 'y mandatory';
-        isProgrammaticScroll.current = false;
-        return;
-      }
-
-      const duration = 320;
-      const startTime = performance.now();
-      const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
-
-      const step = (currentTime: number) => {
-        const elapsed = currentTime - startTime;
-        const progress = Math.min(1, elapsed / duration);
-        const ease = easeOutCubic(progress);
-        const liveTargetScrollTop = getTargetScrollTop();
-        const liveDistance = liveTargetScrollTop - startScrollTop;
-
-        container.scrollTop = Math.round(startScrollTop + liveDistance * ease);
-
-        if (progress < 1) {
-          animationFrameRef.current = requestAnimationFrame(step);
-        } else {
-          container.scrollTop = liveTargetScrollTop;
-          container.style.scrollSnapType = 'y mandatory';
-          animationFrameRef.current = null;
-          setTimeout(() => {
-            isProgrammaticScroll.current = false;
-          }, 80);
+      if (smooth && monthDistance <= 2) {
+        if (Math.abs(container.scrollTop - targetScrollTop) < 2) {
+          isProgrammaticScroll.current = false;
+          recenterWindowOnWeek(targetWeekIdx, false);
+          return;
         }
-      };
+        if (container.style.scrollSnapType === 'none') {
+          container.style.scrollSnapType = 'y mandatory';
+        }
+        container.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
+        programmaticResetTimerRef.current = setTimeout(() => {
+          programmaticResetTimerRef.current = null;
+          isProgrammaticScroll.current = false;
+          recenterWindowOnWeek(targetWeekIdx, false);
+        }, 450);
+        return;
+      }
 
-      animationFrameRef.current = requestAnimationFrame(step);
+      recenterWindowOnWeek(targetWeekIdx, true);
+      container.style.scrollSnapType = 'none';
+      container.scrollTop = targetScrollTop;
+      scheduleSnapRestore(container);
     },
-    [months.length, monthWeekIndexMap]
+    [months.length, monthWeekIndexMap, recenterWindowOnWeek, scheduleSnapRestore]
   );
 
-  // Auto-scroll to month when holidayHighlight changes or mounts
+  // Auto-scroll to month when holidayHighlight changes while already mounted
+  const prevHighlightDateRef = useRef<string | null>(holidayHighlight?.dateStr || null);
   useEffect(() => {
-    if (!holidayHighlight) return;
-    const targetDate = parseISO(holidayHighlight.dateStr);
-    const targetMonthStart = startOfMonth(targetDate);
-    const targetIdx = months.findIndex((m) => isSameMonth(m, targetMonthStart));
-    if (targetIdx !== -1) {
-      isProgrammaticScroll.current = true;
-      scrollToMonth(targetIdx, false);
-      const timer = setTimeout(() => {
-        scrollToMonth(targetIdx, false);
-      }, 60);
-      return () => clearTimeout(timer);
+    if (!holidayHighlight) {
+      prevHighlightDateRef.current = null;
+      return;
     }
-  }, [holidayHighlight, months, scrollToMonth]);
+    if (prevHighlightDateRef.current === holidayHighlight.dateStr) {
+      return;
+    }
+    prevHighlightDateRef.current = holidayHighlight.dateStr;
+
+    const targetDate = parseISO(holidayHighlight.dateStr);
+    const targetIdx =
+      PAST_MONTHS +
+      (targetDate.getFullYear() - baseMonth.getFullYear()) * 12 +
+      (targetDate.getMonth() - baseMonth.getMonth());
+    if (targetIdx >= 0 && targetIdx < months.length && targetIdx !== currentMonthIndexRef.current) {
+      scrollToMonth(targetIdx, false);
+    }
+  }, [holidayHighlight, baseMonth, months.length, scrollToMonth]);
 
   const handleOpenDetail = useCallback(() => {
-    if (!isDayDetailOpen) {
-      setIsDayDetailOpen(true);
-    }
-  }, [isDayDetailOpen, setIsDayDetailOpen]);
+    setIsDayDetailOpen(true);
+  }, [setIsDayDetailOpen]);
 
   const handleCloseDetail = useCallback(() => {
-    if (isDayDetailOpen) {
-      setIsDayDetailOpen(false);
-    }
-  }, [isDayDetailOpen, setIsDayDetailOpen]);
+    setIsDayDetailOpen(false);
+  }, [setIsDayDetailOpen]);
 
   const goToToday = useCallback(() => {
     hapticSelection();
@@ -2510,11 +2886,19 @@ export const CalendarPage = () => {
   const touchStartTimeRef = useRef<number>(0);
 
   const handleCalendarTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length === 1) {
-      touchStartXRef.current = e.touches[0].clientX;
-      touchStartYRef.current = e.touches[0].clientY;
-      touchStartTimeRef.current = Date.now();
+    if (e.touches.length !== 1) {
+      touchStartXRef.current = null;
+      touchStartYRef.current = null;
+      return;
     }
+    touchStartXRef.current = e.touches[0].clientX;
+    touchStartYRef.current = e.touches[0].clientY;
+    touchStartTimeRef.current = Date.now();
+  };
+
+  const handleCalendarTouchCancel = () => {
+    touchStartXRef.current = null;
+    touchStartYRef.current = null;
   };
 
   const handleCalendarTouchEnd = (e: React.TouchEvent) => {
@@ -2541,59 +2925,133 @@ export const CalendarPage = () => {
     }
   };
 
-  const handleSelectDate = useCallback(
-    (date: Date) => {
+  const isDayDetailOpenRef = useRef(isDayDetailOpen);
+  isDayDetailOpenRef.current = isDayDetailOpen;
+  const selectedDateStrRef = useRef(selectedDateStr);
+  selectedDateStrRef.current = selectedDateStr;
+
+  const handleSelectDateStr = useCallback(
+    (clickedDateStr: string) => {
+      hapticTap();
+      if (isDayDetailOpenRef.current && clickedDateStr === selectedDateStrRef.current) {
+        handleCloseDetail();
+        return;
+      }
+
+      const date = parseISO(clickedDateStr);
+      if (isNaN(date.getTime())) return;
+
       setSelectedDate(date);
       handleOpenDetail();
 
-      const targetMonthStart = startOfMonth(date);
-      const currentMonthStart = months[currentMonthIndexRef.current] || baseMonth;
+      const targetMonthKey = date.getFullYear() * 12 + date.getMonth();
+      const currentMonth = months[currentMonthIndexRef.current] || baseMonth;
+      const activeKey = currentMonth.getFullYear() * 12 + currentMonth.getMonth();
 
-      if (!isSameMonth(date, currentMonthStart)) {
-        const targetIdx = months.findIndex((m) => isSameMonth(m, targetMonthStart));
-        if (targetIdx !== -1) {
-          isProgrammaticScroll.current = true;
+      if (targetMonthKey !== activeKey) {
+        const targetIdx =
+          PAST_MONTHS +
+          (date.getFullYear() - baseMonth.getFullYear()) * 12 +
+          (date.getMonth() - baseMonth.getMonth());
+        if (targetIdx >= 0 && targetIdx < months.length) {
           requestAnimationFrame(() => {
             scrollToMonth(targetIdx, true);
           });
         }
       }
     },
-    [baseMonth, handleOpenDetail, months, scrollToMonth, setSelectedDate]
+    [baseMonth, handleCloseDetail, handleOpenDetail, months, scrollToMonth, setSelectedDate]
+  );
+
+  const handleGridClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const target = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-date]');
+      const dateStr = target?.dataset.date;
+      if (dateStr) {
+        handleSelectDateStr(dateStr);
+      }
+    },
+    [handleSelectDateStr]
+  );
+
+  const handleGridKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const target = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-date]');
+      const dateStr = target?.dataset.date;
+      if (dateStr) {
+        e.preventDefault();
+        handleSelectDateStr(dateStr);
+      }
+    },
+    [handleSelectDateStr]
   );
 
   const handleSelectMonthFromPicker = useCallback(
     (targetIdx: number) => {
       if (targetIdx < 0 || targetIdx >= months.length) return;
       hapticSelection();
-      if (isDayDetailOpen) {
-        setIsDayDetailOpen(false);
-      }
+      setIsDayDetailOpen(false);
       setIsMonthPickerOpen(false);
       isProgrammaticScroll.current = true;
       requestAnimationFrame(() => {
         scrollToMonth(targetIdx, true);
       });
     },
-    [isDayDetailOpen, months.length, scrollToMonth, setIsDayDetailOpen]
+    [months.length, scrollToMonth, setIsDayDetailOpen]
   );
 
-  const showToast = (msg: string) => {
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
+    toastTimerRef.current = setTimeout(() => setToastMessage(null), 3000);
+  }, []);
 
-  // Selected date details
-  const rawSelectedShift =
-    activePatternObj && currentPattern
-      ? getShiftForDate(selectedDate, currentPattern as any, activePatternObj.startDate)
-      : null;
-  const selectedShift = resolveShiftDayWithTypes(rawSelectedShift, shiftTypesMap);
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
-  const selectedException = exceptionsMap.get(selectedDateStr);
-  const selectedHolidayDetail = getHolidayDetail(selectedDate);
-  const selectedLeaveVisual =
-    previewDaysMap.get(selectedDateStr) || savedVacationsMap.get(selectedDateStr) || null;
+  // Memoized selected date details
+  const selectedException = useMemo(
+    () => exceptionsMap.get(selectedDateStr),
+    [exceptionsMap, selectedDateStr]
+  );
+
+  const selectedShift = useMemo<ShiftDay | null>(() => {
+    const baseSelectedShift =
+      activeStartUtcMs !== null && resolvedCycle.length > 0
+        ? getShiftForUtcDay(selectedUtcMs, resolvedCycle, activeStartUtcMs)
+        : null;
+    const selectedDutyShiftType =
+      selectedException?.type === 'DUTY' && selectedException.shiftTypeId
+        ? shiftTypesMap.get(selectedException.shiftTypeId)
+        : undefined;
+    return selectedDutyShiftType
+      ? {
+          dayIndex: baseSelectedShift?.dayIndex ?? 1,
+          type: selectedDutyShiftType.type,
+          name: selectedDutyShiftType.name,
+          color: selectedDutyShiftType.color,
+          startTime: selectedDutyShiftType.startTime,
+          endTime: selectedDutyShiftType.endTime,
+          icon: selectedDutyShiftType.icon,
+          shiftTypeId: selectedDutyShiftType.id,
+        }
+      : baseSelectedShift;
+  }, [activeStartUtcMs, resolvedCycle, selectedUtcMs, selectedException, shiftTypesMap]);
+
+  const selectedHolidayDetail = useMemo(
+    () => getHolidayDetailByDateStr(selectedDateStr),
+    [selectedDateStr]
+  );
+
+  const selectedLeaveVisual = useMemo(
+    () => previewDaysMap.get(selectedDateStr) || savedVacationsMap.get(selectedDateStr) || null,
+    [previewDaysMap, savedVacationsMap, selectedDateStr]
+  );
 
   const isSelectedRest =
     selectedException?.type === 'VACATION' ||
@@ -2601,67 +3059,263 @@ export const CalendarPage = () => {
     selectedException?.type === 'SICK' ||
     selectedShift?.type === 'REST';
 
-  const selectedVisualProps =
-    selectedShift || selectedException || selectedLeaveVisual
-      ? getShiftVisualProps(
-          selectedException?.name || selectedShift?.name,
-          selectedShift?.type,
-          selectedException?.type || (selectedLeaveVisual ? 'VACATION' : undefined),
-          selectedShift?.icon,
-          customVacationIcon,
-          customSickIcon
-        )
-      : null;
+  const selectedVisualProps = useMemo(
+    () =>
+      selectedShift || selectedException || selectedLeaveVisual
+        ? getShiftVisualProps(
+            selectedException?.name || selectedShift?.name,
+            selectedShift?.type,
+            selectedException?.type || (selectedLeaveVisual ? 'VACATION' : undefined),
+            selectedShift?.icon,
+            customVacationIcon,
+            customSickIcon
+          )
+        : null,
+    [selectedShift, selectedException, selectedLeaveVisual, customVacationIcon, customSickIcon]
+  );
 
-  // Quick action: Add/Remove single-day vacation, sick leave, or excuse exception
-  const handleAddQuickException = async (type: 'VACATION' | 'SICK' | 'OTHER' | 'EXCUSE', weight?: number) => {
+  const handleCloseThemeModal = useCallback(() => setIsThemeModalOpen(false), []);
+  const handleCloseTeamSelector = useCallback(() => setIsTeamSelectorOpen(false), []);
+  const handlePatternChanged = useCallback(
+    (name: string) => {
+      showToast(`${name} takvime uygulandı! 🎉`);
+    },
+    [showToast]
+  );
+  const handleReturnToHolidays = useCallback(() => {
+    hapticTap();
+    navigate('/holidays');
+  }, [navigate]);
+
+  // Quick action: Add/Remove single-day vacation, sick leave, excuse, special day, or shift swap/overtime
+  const handleAddQuickException = useCallback(
+    async (
+      type: 'VACATION' | 'SICK' | 'OTHER' | 'EXCUSE' | 'DUTY',
+      weight?: number,
+      options?: { name?: string; shiftType?: ShiftType }
+    ) => {
+      try {
+        let exName = customExcuseName || 'Mazeret İzni';
+        let exColor = customExcuseColor;
+        let shiftTypeId: string | undefined;
+
+        if (type === 'VACATION') {
+          exName = customVacationName;
+          exColor = customVacationColor;
+        } else if (type === 'SICK') {
+          exName = customSickName;
+          exColor = customSickColor;
+        } else if (type === 'OTHER') {
+          exName = (options?.name || '').trim() || 'Özel Gün';
+          exColor = '#a855f7';
+        } else if (type === 'DUTY' && options?.shiftType) {
+          exName = options.shiftType.name;
+          exColor = options.shiftType.color;
+          shiftTypeId = options.shiftType.id;
+        } else if (type === 'EXCUSE') {
+          if (weight === 0.5) exName = `Yarım Gün ${customExcuseName || 'Mazeret'}`;
+          else if (weight === 0.25) exName = `Saatlik ${customExcuseName || 'Mazeret'}`;
+        }
+
+        await putExceptionByDate({
+          id: `ex-${selectedDateStr}`,
+          date: selectedDateStr,
+          type,
+          name: exName,
+          color: exColor,
+          weight: weight || 1,
+          ...(shiftTypeId ? { shiftTypeId } : {}),
+        });
+        triggerAutoSync();
+        hapticSuccess();
+        showToast(`${exName} takvime kaydedildi.`);
+      } catch (err) {
+        console.error(err);
+      }
+    },
+    [
+      customExcuseName,
+      customExcuseColor,
+      customVacationName,
+      customVacationColor,
+      customSickName,
+      customSickColor,
+      selectedDateStr,
+      showToast,
+    ]
+  );
+
+  const handleRemoveQuickException = useCallback(async () => {
     try {
-      let exName = customExcuseName || 'Mazeret İzni';
-      if (type === 'VACATION') exName = customVacationName;
-      if (type === 'SICK') exName = customSickName;
-      if (type === 'OTHER') {
-        const customName = window.prompt('Özel Gün veya Yıldönümü adı:', 'Yıldönümü');
-        if (!customName) return; // User cancelled
-        exName = customName;
-      }
-      if (type === 'EXCUSE') {
-        if (weight === 0.5) exName = `Yarım Gün ${customExcuseName || 'Mazeret'}`;
-        else if (weight === 0.25) exName = `Saatlik ${customExcuseName || 'Mazeret'}`;
-      }
-
-      const exColor =
-        type === 'VACATION'
-          ? customVacationColor
-          : type === 'SICK'
-          ? customSickColor
-          : customExcuseColor;
-
-      await db.exceptions.put({
-        id: `ex-${selectedDateStr}`,
-        date: selectedDateStr,
-        type,
-        name: exName,
-        color: exColor,
-        weight: weight || 1,
-      });
+      await db.exceptions.where('date').equals(selectedDateStr).delete();
       triggerAutoSync();
-      hapticSuccess();
-      showToast(`${exName} takvime kaydedildi.`);
+      hapticWarning();
+      showToast('İstisna / İzin kaydı kaldırıldı.');
     } catch (err) {
       console.error(err);
     }
-  };
+  }, [selectedDateStr, showToast]);
 
-  const handleRemoveQuickException = async () => {
-    try {
-      if (selectedException) {
-        await db.exceptions.delete(selectedException.id);
+  const handleRemoveVacationBlock = useCallback(
+    async (formalStartDateStr: string, formalEndDateStr: string) => {
+      try {
+        const interval = eachDayOfInterval({
+          start: parseISO(formalStartDateStr),
+          end: parseISO(formalEndDateStr),
+        });
+        await db.transaction('rw', db.exceptions, async () => {
+          for (const d of interval) {
+            await db.exceptions
+              .where('date')
+              .equals(formatToFullDateFast(d))
+              .filter((e) => e.type === 'VACATION')
+              .delete();
+          }
+        });
         triggerAutoSync();
         hapticWarning();
-        showToast('İstisna / İzin kaydı kaldırıldı.');
+        showToast('İzin bloğu takvimden kaldırıldı.');
+      } catch (err) {
+        console.error(err);
       }
+    },
+    [showToast]
+  );
+
+  const handleSetShiftAlarm = useCallback(
+    async (shiftName: string, startTime: string, endTime?: string) => {
+      try {
+        const result = await triggerShiftAlarm({
+          dateStr: selectedDateStr,
+          shiftName,
+          startTime,
+          endTime,
+          leadMinutes: alarmLeadMinutes,
+        });
+        hapticSuccess();
+        if (result.mode === 'native-clock') {
+          showToast(
+            result.isFutureBeyond24h
+              ? `Saat uygulaması açıldı (${result.alarmTimeFormatted}); ileri tarih için günü onaylayın.`
+              : `Saat uygulaması ${result.alarmTimeFormatted} için açıldı.`
+          );
+        } else {
+          showToast(`Alarm hatırlatıcısı (${result.alarmTimeFormatted}) .ics olarak indirildi.`);
+        }
+      } catch (err: any) {
+        console.error(err);
+        showToast(err?.message || 'Alarm kurulamadı.');
+      }
+    },
+    [selectedDateStr, alarmLeadMinutes, showToast]
+  );
+
+  const handleShareMonthSchedule = async () => {
+    try {
+      hapticTap();
+      const monthStart = startOfMonth(currentVisibleMonth);
+      const monthEnd = endOfMonth(currentVisibleMonth);
+      const gridStart = startOfWeek(monthStart, { weekStartsOn: 1 });
+      const gridEnd = endOfWeek(monthEnd, { weekStartsOn: 1 });
+      const days = eachDayOfInterval({ start: gridStart, end: gridEnd });
+
+      let workDays = 0;
+      let restDays = 0;
+      let leaveDays = 0;
+      let holidayDays = 0;
+
+      const cells: ShareMonthCell[] = days.map((d) => {
+        const dStr = formatToFullDateFast(d);
+        const inMonth = isSameMonth(d, currentVisibleMonth);
+        const ex = exceptionsMap.get(dStr);
+        const dayUtcMs = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+        const resolved =
+          activeStartUtcMs !== null && resolvedCycle.length > 0
+            ? getShiftForUtcDay(dayUtcMs, resolvedCycle, activeStartUtcMs)
+            : null;
+        const dutyType = ex?.type === 'DUTY' && ex.shiftTypeId ? shiftTypesMap.get(ex.shiftTypeId) : undefined;
+        const holiday = getHolidayDetailByDateStr(dStr);
+        const leaveVis = savedVacationsMap.get(dStr);
+        const isVac = ex?.type === 'VACATION' || Boolean(leaveVis);
+        const isHol = Boolean(holiday?.isOfficial);
+
+        if (inMonth) {
+          if (isHol) holidayDays++;
+          if (ex?.type === 'VACATION' || ex?.type === 'SICK' || ex?.type === 'EXCUSE') {
+            leaveDays++;
+          } else if (
+            ex?.type === 'DUTY' ||
+            (ex?.type === 'OTHER' && resolved?.type === 'WORK') ||
+            (!ex && resolved?.type === 'WORK')
+          ) {
+            workDays++;
+          } else {
+            restDays++;
+          }
+        }
+
+        const label = isVac
+          ? leaveVis?.role === 'PRECEDING_OFF' || leaveVis?.role === 'SUCCEEDING_OFF'
+            ? 'Off'
+            : leaveVis?.role === 'SUNDAY'
+            ? 'Pazar'
+            : 'İzin'
+          : ex?.name || dutyType?.name || resolved?.name || (isHol ? 'Tatil' : '');
+
+        const color = isVac
+          ? customVacationColor
+          : ex?.color || dutyType?.color || resolved?.color || (isHol ? customHolidayColor : '#64748b');
+
+        const isRestCell =
+          isVac ||
+          ex?.type === 'SICK' ||
+          ex?.type === 'EXCUSE' ||
+          (ex?.type === 'DUTY'
+            ? dutyType?.type === 'REST'
+            : resolved?.type === 'REST');
+
+        return {
+          dateStr: dStr,
+          dayNumber: d.getDate(),
+          isCurrentMonth: inMonth,
+          isToday: dStr === todayStr,
+          label,
+          color,
+          isRest: isRestCell,
+          isHoliday: isHol,
+          isVacation: isVac,
+        };
+      });
+
+      const title = format(currentVisibleMonth, 'LLLL yyyy', { locale: dateLocale });
+      const teamLabel = currentPattern
+        ? currentPattern.name.replace(/\s*\(HAT\)/gi, '').trim()
+        : 'Vardiya Planı';
+      const isDarkMode =
+        theme === 'dark' ||
+        (theme === 'system' &&
+          typeof window !== 'undefined' &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+      const png = await generateMonthlySchedulePng({
+        monthTitle: title,
+        teamName: teamLabel,
+        isDark: isDarkMode,
+        cells,
+        summary: { workDays, restDays, leaveDays, holidayDays },
+      });
+
+      await shareOrDownloadFile({
+        filename: png.filename,
+        mimeType: 'image/png',
+        content: png.base64,
+        isBase64: true,
+        title: `${title} Vardiya Takvimi`,
+      });
+      showToast('Aylık vardiya kartı paylaşıma hazır.');
     } catch (err) {
       console.error(err);
+      showToast('Vardiya kartı oluşturulamadı.');
     }
   };
 
@@ -2680,8 +3334,7 @@ export const CalendarPage = () => {
           for (const d of interval) {
             const dStr = formatToFullDateFast(d);
             if (!isSunday(d) && !isOfficialHoliday(d)) {
-              const existing = await db.exceptions.where('date').equals(dStr).first();
-              if (existing) await db.exceptions.delete(existing.id);
+              await db.exceptions.where('date').equals(dStr).delete();
               await db.exceptions.add({
                 id: crypto.randomUUID(),
                 date: dStr,
@@ -2705,7 +3358,61 @@ export const CalendarPage = () => {
 
   const monthName = format(currentVisibleMonth, 'LLLL', { locale: dateLocale });
   const yearNumber = format(currentVisibleMonth, 'yyyy', { locale: dateLocale });
-  const isThisCurrentMonth = isSameMonth(currentVisibleMonth, new Date());
+  const isThisCurrentMonth = currentMonthKey === todayMonthKey;
+  const totalScrollHeight = containerHeight > 0 ? getRowTop(totalWeeks, containerHeight) : 0;
+
+  const monthlySummary = useMemo(() => {
+    const start = startOfMonth(currentVisibleMonth);
+    const end = endOfMonth(currentVisibleMonth);
+    const monthDays = eachDayOfInterval({ start, end });
+
+    let workDays = 0;
+    let restDays = 0;
+    let leaveDays = 0;
+    const holidays: { dateStr: string; label: string; isHalfDay?: boolean }[] = [];
+
+    for (const d of monthDays) {
+      const dStr = formatToFullDateFast(d);
+      const ex = exceptionsMap.get(dStr);
+      const dayUtcMs = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+      const resolved =
+        activeStartUtcMs !== null && resolvedCycle.length > 0
+          ? getShiftForUtcDay(dayUtcMs, resolvedCycle, activeStartUtcMs)
+          : null;
+      const dutyType =
+        ex?.type === 'DUTY' && ex.shiftTypeId ? shiftTypesMap.get(ex.shiftTypeId) : undefined;
+      const holiday = getHolidayDetailByDateStr(dStr);
+
+      if (holiday?.isOfficial) {
+        holidays.push({
+          dateStr: dStr,
+          label: `${format(d, 'd MMM', { locale: dateLocale })} • ${holiday.name}`,
+          isHalfDay: holiday.isHalfDay,
+        });
+      }
+
+      if (ex?.type === 'VACATION' || ex?.type === 'SICK' || ex?.type === 'EXCUSE') {
+        leaveDays++;
+      } else if (
+        ex?.type === 'DUTY'
+          ? dutyType?.type === 'WORK'
+          : (ex?.type === 'OTHER' && resolved?.type === 'WORK') || (!ex && resolved?.type === 'WORK')
+      ) {
+        workDays++;
+      } else {
+        restDays++;
+      }
+    }
+
+    return { workDays, restDays, leaveDays, holidays };
+  }, [
+    currentVisibleMonth,
+    exceptionsMap,
+    activeStartUtcMs,
+    resolvedCycle,
+    shiftTypesMap,
+    dateLocale,
+  ]);
 
   const gapClass =
     calendarTheme === 'seamless'
@@ -2715,31 +3422,29 @@ export const CalendarPage = () => {
       : 'gap-1 sm:gap-1.5 px-1.5 pt-0.5 pb-1 sm:pb-1.5';
 
   return (
-    <div
-      className={`pt-1.5 h-full flex flex-col select-none overflow-hidden relative ${
-        !isDayDetailOpen ? 'pb-[var(--sab)]' : 'pb-0'
-      }`}
-    >
+    <div className="pt-1.5 h-full flex flex-col lg:flex-row lg:gap-5 lg:px-4 lg:pt-2.5 select-none overflow-hidden relative pb-[var(--sab)]">
+      {/* Left Column: Full Calendar Stream */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden relative">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed top-[calc(0.75rem+var(--sat))] left-1/2 -translate-x-1/2 z-[70] bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 px-4 py-2.5 rounded-2xl shadow-xl border border-slate-800 dark:border-slate-200 flex items-center space-x-2 text-xs sm:text-sm font-bold backdrop-blur-md animate-in fade-in slide-in-from-top-2">
+        <div className="fixed top-[calc(0.75rem+var(--sat))] left-1/2 -translate-x-1/2 z-[70] bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2.5 rounded-2xl shadow-xl border border-slate-800 dark:border-slate-200 flex items-center space-x-2 text-xs sm:text-sm font-bold animate-in fade-in slide-in-from-top-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
 
       {/* Calendar Header with Navigation Controls (Left) & Action Group (Right) */}
-      <div className="flex justify-between items-center mb-2 px-3 shrink-0">
+      <div className="flex justify-between items-center mb-2 px-2 sm:px-3 shrink-0 gap-1">
         {/* Left Side: Month / Year Navigation */}
-        <div className="flex items-center space-x-1 min-w-0">
+        <div className="flex items-center space-x-0.5 sm:space-x-1 min-w-0">
           <button
             onClick={goToPreviousMonth}
             disabled={currentMonthIndex <= 0}
-            className="p-1 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-card/80 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
             aria-label="Önceki Ay"
             title="Önceki Ay"
           >
-            <ChevronLeft className="w-4 h-4" />
+            <ChevronLeft className="w-5 h-5" />
           </button>
 
           <button
@@ -2748,42 +3453,53 @@ export const CalendarPage = () => {
               setPickerYear(currentVisibleMonth.getFullYear());
               setIsMonthPickerOpen(true);
             }}
-            className="flex items-baseline space-x-1 px-1.5 py-0.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer group select-none text-left touch-manipulation min-w-0"
+            className="flex items-baseline space-x-1 px-1.5 sm:px-2 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer group select-none text-left touch-manipulation shrink-0"
             title="Hızlı Ay ve Yıl Seç"
             aria-label="Hızlı Ay ve Yıl Seç"
           >
-            <h2 className="text-xl sm:text-2xl font-black capitalize tracking-tight text-slate-900 dark:text-slate-100 group-hover:text-primary-600 dark:group-hover:text-primary-400 truncate">
+            <h2 className="text-[19px] sm:text-2xl font-black capitalize tracking-tight text-slate-900 dark:text-slate-100 group-hover:text-primary-600 dark:group-hover:text-primary-400">
               {monthName}
             </h2>
-            <span className="text-sm sm:text-base font-bold text-slate-400 dark:text-slate-500 group-hover:text-primary-500 shrink-0">
+            <span className="text-[13px] sm:text-base font-bold text-slate-400 dark:text-slate-500 group-hover:text-primary-500 shrink-0">
               {yearNumber}
             </span>
-            <ChevronDown className="w-3.5 h-3.5 ml-0.5 text-slate-400 group-hover:text-primary-500 transition-transform opacity-70 shrink-0" />
+            <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 group-hover:text-primary-500 transition-transform opacity-70 shrink-0" />
           </button>
 
           <button
             onClick={goToNextMonth}
             disabled={currentMonthIndex >= months.length - 1}
-            className="p-1 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-card/80 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
             aria-label="Sonraki Ay"
             title="Sonraki Ay"
           >
-            <ChevronRight className="w-4 h-4" />
+            <ChevronRight className="w-5 h-5" />
           </button>
+
+          {!isThisCurrentMonth && (
+            <button
+              type="button"
+              onClick={goToToday}
+              className="hidden sm:inline-flex ml-0.5 min-h-[38px] items-center px-2.5 py-1 rounded-xl bg-primary-500/12 hover:bg-primary-500/20 text-primary-600 dark:text-primary-400 border border-primary-500/25 text-[11px] font-black transition-all active:scale-95 cursor-pointer touch-manipulation shrink-0"
+              title={t('go_to_today', 'Bugüne Git')}
+            >
+              Bugün
+            </button>
+          )}
         </div>
 
         {/* Right Side: Team / Pattern Selector & View Style Switcher */}
-        <div className="flex items-center space-x-1.5 shrink-0">
+        <div className="flex items-center space-x-1 sm:space-x-1.5 shrink-0">
           {currentPattern ? (
             <button
               onClick={() => setIsTeamSelectorOpen(true)}
-              className="text-[11px] font-black px-2.5 py-1.5 rounded-2xl bg-slate-100 hover:bg-primary-50 dark:bg-slate-800 dark:hover:bg-primary-950/40 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 border border-slate-200/80 dark:border-slate-700/80 hover:border-primary-300 dark:hover:border-primary-700 transition-all flex items-center space-x-1.5 shadow-2xs shrink-0 cursor-pointer active:scale-95 touch-manipulation"
+              className="min-h-[38px] sm:min-h-[40px] text-[11px] font-black px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-primary-50 dark:bg-slate-800 dark:hover:bg-primary-950/40 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 border border-slate-200/80 dark:border-slate-700/80 hover:border-primary-300 dark:hover:border-primary-700 transition-all flex items-center space-x-1 sm:space-x-1.5 shadow-2xs shrink-0 cursor-pointer active:scale-95 touch-manipulation"
               title="Aktif Ekip / Düzen Değiştir"
               aria-label="Aktif Ekip / Düzen Değiştir"
             >
               <Users className="w-3.5 h-3.5 text-primary-500 shrink-0" />
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="max-w-[70px] sm:max-w-[120px] truncate">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 ring-[3px] ring-emerald-500/25 shrink-0" />
+              <span className="max-w-[54px] sm:max-w-[120px] truncate">
                 {currentPattern.name
                   .replace(/\s*\(HAT\)/gi, '')
                   .replace(/\s*ekibi/gi, '')
@@ -2795,7 +3511,7 @@ export const CalendarPage = () => {
           ) : (
             <button
               onClick={() => setIsTeamSelectorOpen(true)}
-              className="text-[11px] font-black px-2.5 py-1.5 rounded-2xl bg-primary-500/10 hover:bg-primary-500/20 text-primary-700 dark:text-primary-300 border border-primary-200/50 dark:border-primary-800/50 transition-all flex items-center space-x-1 shadow-2xs shrink-0 cursor-pointer animate-pulse active:scale-95 touch-manipulation"
+              className="min-h-[38px] sm:min-h-[40px] text-[11px] font-black px-2.5 py-1.5 rounded-xl bg-primary-600 hover:bg-primary-500 text-white border border-primary-500 shadow-sm shadow-primary-600/25 transition-all flex items-center space-x-1 shrink-0 cursor-pointer active:scale-95 touch-manipulation"
               title="Ekip / Düzen Seç"
               aria-label="Ekip / Düzen Seç"
             >
@@ -2804,11 +3520,22 @@ export const CalendarPage = () => {
             </button>
           )}
 
+          {/* Share Monthly Schedule Card Button */}
+          <button
+            type="button"
+            onClick={handleShareMonthSchedule}
+            title="Aylık Vardiya Kartını Paylaş"
+            aria-label="Aylık Vardiya Kartını Paylaş"
+            className="min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center p-1.5 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-600 text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-400 shadow-xs transition-all active:scale-95 cursor-pointer touch-manipulation shrink-0"
+          >
+            <Share2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          </button>
+
           {/* UI Theme / View Style Switcher Button */}
           <button
             onClick={() => setIsThemeModalOpen(true)}
             title={t('calendar_view_options', 'Görünüm Seçenekleri')}
-            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-2xl bg-card border border-slate-200/80 dark:border-slate-800 hover:border-primary-400 dark:hover:border-primary-600 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 shadow-xs transition-all active:scale-95 text-xs font-extrabold group cursor-pointer touch-manipulation shrink-0"
+            className="min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 hover:border-primary-400 dark:hover:border-primary-600 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 shadow-xs transition-all active:scale-95 text-xs font-extrabold group cursor-pointer touch-manipulation shrink-0"
           >
             <Palette className="w-4 h-4 text-primary-500 group-hover:rotate-12 transition-transform shrink-0" />
             <span className="hidden sm:inline">{t('calendar_view_button', 'Görünüm')}</span>
@@ -3056,7 +3783,10 @@ export const CalendarPage = () => {
             : 'gap-1 sm:gap-1.5 px-1.5 py-0.5'
         } touch-none`}
       >
-        {['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'].map((day, i) => (
+        {(i18n.language.startsWith('tr')
+          ? ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz']
+          : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+        ).map((day, i) => (
           <div
             key={i}
             className={`text-center text-[11px] uppercase font-bold py-1.5 ${
@@ -3074,12 +3804,15 @@ export const CalendarPage = () => {
         ))}
       </div>
 
-      {/* Continuous Stream of Unique Weeks with CSS Scroll-Snap (ZERO Duplicate Days!) */}
+      {/* Fixed-Grid Virtualized Week Stream (97 permanent snap sentinels + ~22 mounted rows) */}
       <div
         ref={containerRef}
+        onClick={handleGridClick}
+        onKeyDown={handleGridKeyDown}
         onTouchStart={handleCalendarTouchStart}
         onTouchEnd={handleCalendarTouchEnd}
-        className={`relative flex-1 min-h-[280px] overflow-y-auto snap-y snap-mandatory overscroll-y-none touch-pan-y gpu-scroll-container flex flex-col ${
+        onTouchCancel={handleCalendarTouchCancel}
+        className={`relative flex-1 min-h-[280px] overflow-y-auto snap-y snap-mandatory overscroll-y-none touch-pan-y gpu-scroll-container ${
           calendarTheme === 'seamless'
             ? 'border-b border-l border-slate-200/70 dark:border-slate-800/70'
             : 'border-b border-slate-200/70 dark:border-slate-800/70'
@@ -3090,21 +3823,33 @@ export const CalendarPage = () => {
           overscrollBehaviorY: 'none',
         }}
       >
-        {weeksData.map((week, wIdx) => {
-          const monthIdx = weekToMonthMap.get(wIdx);
-          const isSnapTarget = monthIdx !== undefined;
+        <div
+          className="relative w-full shrink-0"
+          style={containerHeight > 0 ? { height: totalScrollHeight } : undefined}
+        >
+          {containerHeight > 0 &&
+            monthWeekAnchors.map(({ monthIdx, weekIdx }) => (
+              <div
+                key={`anchor-${monthIdx}`}
+                data-month-anchor={monthIdx}
+                aria-hidden="true"
+                className="absolute left-0 right-0 pointer-events-none snap-start snap-always"
+                style={{ top: getRowTop(weekIdx, containerHeight), height: 1 }}
+              />
+            ))}
 
-          return (
+          {containerHeight > 0 &&
+            visibleWeeksData.map(({ wIdx, key, days }) => (
             <WeekRow
-              key={week[0].dayStr}
-              week={week}
-              wIdx={wIdx}
-              monthIdx={monthIdx}
-              isSnapTarget={isSnapTarget}
+              key={key}
+              week={days}
+              top={getRowTop(wIdx, containerHeight)}
+              height={getRowHeight(wIdx, containerHeight)}
+              isPositioned={true}
               gapClass={gapClass}
               selectedDateStr={selectedDateStr}
               todayStr={todayStr}
-              currentVisibleMonth={currentVisibleMonth}
+              currentMonthKey={currentMonthKey}
               calendarTheme={calendarTheme}
               shiftDisplayMode={shiftDisplayMode}
               customVacationColor={customVacationColor}
@@ -3114,52 +3859,187 @@ export const CalendarPage = () => {
               customHolidayIcon={customHolidayIcon}
               customHolidayName={customHolidayName}
               isLoadingData={isLoadingData}
-              holidayHighlight={holidayHighlight}
-              onSelectDate={handleSelectDate}
+              holidayHighlightSet={holidayHighlightSet}
+              holidayHighlightDateStr={holidayHighlightDateStr}
+              holidayHighlightType={holidayHighlightType}
+              holidayHighlightIsRange={holidayHighlightIsRange}
             />
-          );
-        })}
+          ))}
+        </div>
       </div>
 
-      {/* Bottom Detail Card: Selected Day Shift & Holiday Detail */}
-      <SelectedDayDetailCard
-        selectedDate={selectedDate}
-        selectedShift={selectedShift}
-        selectedException={selectedException}
-        selectedHolidayDetail={selectedHolidayDetail}
-        selectedVisualProps={selectedVisualProps}
-        isSelectedRest={isSelectedRest}
-        leaveVisual={selectedLeaveVisual}
-        customVacationColor={customVacationColor}
-        customVacationIcon={customVacationIcon}
-        customVacationName={customVacationName}
-        customHolidayColor={customHolidayColor}
-        customHolidayIcon={customHolidayIcon}
-        customSickIcon={customSickIcon}
-        isOpen={isDayDetailOpen}
-        dateLocale={dateLocale}
-        t={t}
-        holidayHighlight={holidayHighlight}
-        onReturnToHolidays={() => {
-          hapticTap();
-          navigate('/holidays');
-        }}
-        onClose={handleCloseDetail}
-        onGoToToday={goToToday}
-        onAddQuickException={handleAddQuickException}
-        onRemoveQuickException={handleRemoveQuickException}
-      />
+      {/* Bottom Detail Card: Selected Day Shift & Holiday Detail (Mobile/Tablet Overlay) */}
+      <div className="lg:hidden">
+        <SelectedDayDetailCard
+          selectedDate={selectedDate}
+          selectedDateStr={selectedDateStr}
+          todayStr={todayStr}
+          selectedShift={selectedShift}
+          selectedException={selectedException}
+          selectedHolidayDetail={selectedHolidayDetail}
+          selectedVisualProps={selectedVisualProps}
+          isSelectedRest={isSelectedRest}
+          leaveVisual={selectedLeaveVisual}
+          customVacationColor={customVacationColor}
+          customVacationIcon={customVacationIcon}
+          customVacationName={customVacationName}
+          customHolidayColor={customHolidayColor}
+          customHolidayIcon={customHolidayIcon}
+          customSickIcon={customSickIcon}
+          customExcuseIcon={customExcuseIcon}
+          workShiftTypes={workShiftTypes}
+          alarmLeadMinutes={alarmLeadMinutes}
+          isOpen={isDayDetailOpen}
+          variant="overlay"
+          dateLocale={dateLocale}
+          t={t}
+          holidayHighlight={holidayHighlight}
+          onReturnToHolidays={handleReturnToHolidays}
+          onClose={handleCloseDetail}
+          onGoToToday={goToToday}
+          onAddQuickException={handleAddQuickException}
+          onRemoveQuickException={handleRemoveQuickException}
+          onRemoveVacationBlock={handleRemoveVacationBlock}
+          onSetShiftAlarm={handleSetShiftAlarm}
+        />
+      </div>
+
+      {/* Floating Jump-To-Today Action Pill */}
+      <AnimatePresence>
+        {!isThisCurrentMonth && (
+          <motion.button
+            key="floating-today-btn"
+            initial={{ opacity: 0, y: 24, scale: 0.88 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.88 }}
+            transition={{ type: 'spring', damping: 25, stiffness: 350 }}
+            whileTap={{ scale: 0.94 }}
+            onClick={goToToday}
+            className={`${
+              isDayDetailOpen ? 'hidden lg:flex' : 'flex'
+            } fixed bottom-[calc(0.85rem+var(--sab))] left-3.5 sm:left-1/2 sm:-translate-x-1/2 lg:absolute lg:bottom-4 z-35 min-h-[46px] items-center space-x-2 px-4 py-2 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xl shadow-slate-950/30 dark:shadow-black/50 border border-white/15 dark:border-slate-300 cursor-pointer touch-manipulation select-none active:scale-95 hover:bg-slate-800 dark:hover:bg-white transition-all group`}
+            title={t('return_to_today', 'Bugüne Dön')}
+            aria-label={t('return_to_today', 'Bugüne Dön')}
+          >
+            <div className="w-5 h-5 rounded-full bg-primary-500/20 dark:bg-primary-500/25 flex items-center justify-center text-primary-400 dark:text-primary-600 group-hover:scale-110 transition-transform">
+              <CalendarDays className="w-3.5 h-3.5" />
+            </div>
+            <span className="text-xs font-black tracking-wide whitespace-nowrap">
+              {t('return_to_today', 'Bugüne Dön')}
+            </span>
+          </motion.button>
+        )}
+      </AnimatePresence>
+      </div>
+
+      {/* Right Column: Desktop Pinned Day Detail & Monthly Summary */}
+      <aside className="hidden lg:flex lg:w-[340px] xl:w-[360px] shrink-0 flex-col gap-3.5 overflow-y-auto pb-3">
+        <SelectedDayDetailCard
+          selectedDate={selectedDate}
+          selectedDateStr={selectedDateStr}
+          todayStr={todayStr}
+          selectedShift={selectedShift}
+          selectedException={selectedException}
+          selectedHolidayDetail={selectedHolidayDetail}
+          selectedVisualProps={selectedVisualProps}
+          isSelectedRest={isSelectedRest}
+          leaveVisual={selectedLeaveVisual}
+          customVacationColor={customVacationColor}
+          customVacationIcon={customVacationIcon}
+          customVacationName={customVacationName}
+          customHolidayColor={customHolidayColor}
+          customHolidayIcon={customHolidayIcon}
+          customSickIcon={customSickIcon}
+          customExcuseIcon={customExcuseIcon}
+          workShiftTypes={workShiftTypes}
+          alarmLeadMinutes={alarmLeadMinutes}
+          isOpen={true}
+          variant="sidebar"
+          dateLocale={dateLocale}
+          t={t}
+          holidayHighlight={holidayHighlight}
+          onReturnToHolidays={handleReturnToHolidays}
+          onClose={handleCloseDetail}
+          onGoToToday={goToToday}
+          onAddQuickException={handleAddQuickException}
+          onRemoveQuickException={handleRemoveQuickException}
+          onRemoveVacationBlock={handleRemoveVacationBlock}
+          onSetShiftAlarm={handleSetShiftAlarm}
+        />
+
+        <div className="bg-card dark:bg-slate-900 rounded-3xl p-4 border border-slate-200/90 dark:border-slate-800 shadow-sm space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 capitalize">
+              {monthName} {yearNumber} Özeti
+            </h3>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              {monthlySummary.workDays + monthlySummary.restDays + monthlySummary.leaveDays} Gün
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-2xl p-2.5 bg-blue-500/10 border border-blue-500/20 text-center">
+              <div className="text-lg font-black text-blue-600 dark:text-blue-400 leading-tight">
+                {monthlySummary.workDays}
+              </div>
+              <div className="text-[10.5px] font-bold text-slate-600 dark:text-slate-300 mt-0.5">
+                Çalışma
+              </div>
+            </div>
+            <div className="rounded-2xl p-2.5 bg-emerald-500/10 border border-emerald-500/20 text-center">
+              <div className="text-lg font-black text-emerald-600 dark:text-emerald-400 leading-tight">
+                {monthlySummary.restDays}
+              </div>
+              <div className="text-[10.5px] font-bold text-slate-600 dark:text-slate-300 mt-0.5">
+                Off
+              </div>
+            </div>
+            <div className="rounded-2xl p-2.5 bg-amber-500/10 border border-amber-500/20 text-center">
+              <div className="text-lg font-black text-amber-600 dark:text-amber-400 leading-tight">
+                {monthlySummary.leaveDays}
+              </div>
+              <div className="text-[10.5px] font-bold text-slate-600 dark:text-slate-300 mt-0.5">
+                İzin/Rapor
+              </div>
+            </div>
+          </div>
+
+          {monthlySummary.holidays.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="text-[10.5px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                <CalendarHeart className="w-3.5 h-3.5" />
+                <span>Bu Ayki Resmi Tatiller</span>
+              </div>
+              <ul className="space-y-1">
+                {monthlySummary.holidays.map((h) => (
+                  <li
+                    key={h.dateStr}
+                    className="text-xs font-semibold text-slate-700 dark:text-slate-300 bg-rose-500/8 dark:bg-rose-500/10 border border-rose-500/20 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2"
+                  >
+                    <span className="truncate">{h.label}</span>
+                    {h.isHalfDay && (
+                      <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 shrink-0">
+                        Yarım
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </aside>
 
       {/* Quick Month & Year Picker Modal */}
       {isMonthPickerOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center pt-[calc(var(--sat)+1rem)] pb-[calc(var(--sab)+1rem)] px-3 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center pt-[calc(var(--sat)+1rem)] pb-[calc(var(--sab)+1rem)] px-3 bg-slate-950/65 dark:bg-black/75 animate-in fade-in duration-150 overflow-y-auto">
           <div
             className="fixed inset-0"
-            onClick={() => setIsMonthPickerOpen(false)}
+            onClick={handleCloseMonthPicker}
             aria-hidden="true"
           />
           <div
-            className="relative bg-card dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-4 sm:p-5 w-full max-w-sm shadow-2xl z-10 space-y-3.5 my-auto"
+            className="relative bg-card dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700/85 dark:ring-1 dark:ring-white/8 rounded-3xl p-4 sm:p-5 w-full max-w-sm shadow-2xl z-10 space-y-3.5 my-auto"
             role="dialog"
             aria-modal="true"
             aria-label="Ay ve Yıl Seçimi"
@@ -3199,10 +4079,7 @@ export const CalendarPage = () => {
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500 block mb-1.5 px-0.5">
                 Yıl
               </span>
-              <div
-                className="grid gap-1.5"
-                style={{ gridTemplateColumns: `repeat(${availableYears.length}, minmax(0, 1fr))` }}
-              >
+              <div className="grid grid-cols-3 gap-1.5">
                 {availableYears.map((yr) => (
                   <button
                     key={yr}
@@ -3262,45 +4139,25 @@ export const CalendarPage = () => {
         </div>
       )}
 
-      {/* Calendar Theme Customizer Modal */}
-      <CalendarThemeModal
-        isOpen={isThemeModalOpen}
-        onClose={() => setIsThemeModalOpen(false)}
-      />
+      {/* Calendar Theme Customizer Modal (lazy-mounted) */}
+      {isThemeModalOpen && (
+        <Suspense fallback={null}>
+          <CalendarThemeModal
+            isOpen={isThemeModalOpen}
+            onClose={handleCloseThemeModal}
+          />
+        </Suspense>
+      )}
 
-      <QuickTeamSelectorSheet
-        isOpen={isTeamSelectorOpen}
-        onClose={() => setIsTeamSelectorOpen(false)}
-        onPatternChanged={(name) => {
-          setToastMessage(`${name} takvime uygulandı! 🎉`);
-          setTimeout(() => setToastMessage(null), 3000);
-        }}
-      />
-
-      {/* Floating Jump-To-Today Action Pill */}
-      <AnimatePresence>
-        {!isThisCurrentMonth && !isDayDetailOpen && (
-          <motion.button
-            key="floating-today-btn"
-            initial={{ opacity: 0, y: 24, scale: 0.88 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.88 }}
-            transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-            whileTap={{ scale: 0.94 }}
-            onClick={goToToday}
-            className="fixed bottom-[calc(1.25rem+var(--sab))] left-1/2 -translate-x-1/2 z-35 flex items-center space-x-2 px-4 py-2.5 rounded-full bg-slate-900/90 dark:bg-slate-100/95 text-white dark:text-slate-900 shadow-xl shadow-slate-950/25 dark:shadow-black/40 border border-slate-700/60 dark:border-slate-300/80 backdrop-blur-md cursor-pointer touch-manipulation select-none active:scale-95 hover:bg-slate-800 dark:hover:bg-white transition-all group"
-            title={t('return_to_today', 'Bugüne Dön')}
-            aria-label={t('return_to_today', 'Bugüne Dön')}
-          >
-            <div className="w-5 h-5 rounded-full bg-primary-500/20 dark:bg-primary-500/25 flex items-center justify-center text-primary-400 dark:text-primary-600 group-hover:scale-110 transition-transform">
-              <CalendarDays className="w-3.5 h-3.5" />
-            </div>
-            <span className="text-xs font-black tracking-wide">
-              {t('return_to_today', 'Bugüne Dön')}
-            </span>
-          </motion.button>
-        )}
-      </AnimatePresence>
+      {isTeamSelectorOpen && (
+        <Suspense fallback={null}>
+          <QuickTeamSelectorSheet
+            isOpen={isTeamSelectorOpen}
+            onClose={handleCloseTeamSelector}
+            onPatternChanged={handlePatternChanged}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

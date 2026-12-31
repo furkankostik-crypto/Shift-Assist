@@ -1,25 +1,25 @@
 import { create } from 'zustand';
+import type { User } from 'firebase/auth';
 import {
-  signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  updateProfile,
-  sendPasswordResetEmail,
-  signOut,
-  onAuthStateChanged,
-  type User,
-} from 'firebase/auth';
-import { auth, googleProvider, isFirebaseConfigured } from '../services/firebase';
+  getFirebaseAuth,
+  getFirebaseFirestore,
+  getGoogleAuthProvider,
+  isFirebaseConfigured,
+} from '../services/firebase';
+import { isNativeApp } from '../utils/platform';
+import { db, ensureDefaultPatterns, ensureDefaultShiftTypes } from '../db/db';
+import { useAppStore } from './useAppStore';
 import {
   smartSync,
   uploadLocalDataToCloud,
   restoreCloudDataToLocal,
+  cancelAutoSync,
+  clearLastSyncedUid,
+  setActiveSyncUser,
+  LAST_SYNCED_UID_KEY,
+  LOCAL_MODIFIED_KEY,
   type CloudUserData,
 } from '../services/syncService';
-import { doc, getDoc } from 'firebase/firestore';
-import { firestore } from '../services/firebase';
 
 export type AuthModalView = 'login' | 'register' | 'forgot_password';
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
@@ -38,6 +38,9 @@ interface AuthState {
   openAuthModal: (view?: AuthModalView) => void;
   closeAuthModal: () => void;
   setAuthModalView: (view: AuthModalView) => void;
+
+  // Lifecycle
+  initAuth: () => Promise<void>;
 
   // Auth Actions
   loginWithGoogle: () => Promise<void>;
@@ -78,55 +81,106 @@ export const getTurkishAuthError = (errorCode: string): string => {
       return 'İnternet bağlantınızı kontrol edin.';
     case 'auth/too-many-requests':
       return 'Çok fazla başarısız deneme yapıldı. Lütfen biraz sonra tekrar deneyin.';
-    default:
+    default: {
+      const normalized = (errorCode || '').toLowerCase();
+      if (
+        normalized.includes('12501') ||
+        normalized.includes('canceled') ||
+        normalized.includes('cancelled')
+      ) {
+        return 'Google girişi iptal edildi.';
+      }
+      if (
+        normalized.includes('10:') ||
+        normalized.includes('developer_error') ||
+        normalized.includes('12500') ||
+        normalized.includes('default_web_client_id')
+      ) {
+        return 'Android Google Giriş yapılandırması (SHA-1) Firebase Console üzerinde henüz eksik. Şimdilik E-posta / Şifre ile giriş yapabilirsiniz.';
+      }
       return errorCode
         ? `İşlem hatası [${errorCode}]. Lütfen tekrar deneyin.`
         : 'İşlem sırasında bir hata oluştu. Lütfen tekrar deneyin.';
+    }
   }
 };
 
 export const useAuthStore = create<AuthState>((set, get) => {
   const configured = isFirebaseConfigured();
+  let isManualAuthInProgress = false;
+  let initAuthPromise: Promise<void> | null = null;
 
-  // Oturum durumu dinleyicisi başlat
-  if (configured && auth) {
-    // Mobil yönlendirme sonucunu kontrol et
-    getRedirectResult(auth).catch((err) => {
-      if (err?.code !== 'auth/operation-not-supported-in-this-environment') {
-        console.warn('Redirect auth result error:', err);
-      }
-    });
-
-    onAuthStateChanged(auth, async (currentUser) => {
-      set({ user: currentUser, loading: false });
-
-      if (currentUser) {
-        // Oturum açıldığında veya sayfa yenilendiğinde akıllı eşitlemeyi çalıştır
-        set({ syncStatus: 'syncing', syncMessage: 'Veriler eşitleniyor...' });
-        try {
-          const res = await smartSync(currentUser.uid, {
-            email: currentUser.email,
-            displayName: currentUser.displayName,
-          });
-          set({
-            syncStatus: 'synced',
-            syncMessage: res.message || 'Senkronize edildi',
-            lastSyncedAt: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
-          });
-        } catch (err: any) {
-          console.error('İlk eşitleme hatası:', err);
-          set({ syncStatus: 'error', syncMessage: 'Eşitleme yapılamadı' });
-        }
-      } else {
-        set({ syncStatus: 'idle', syncMessage: null, lastSyncedAt: null });
-      }
-    });
-  } else {
-    // Firebase ayarlı değilse loading'i hemen kapat
-    setTimeout(() => {
+  const initAuth = async (): Promise<void> => {
+    if (!configured) {
       set({ loading: false });
-    }, 0);
-  }
+      return;
+    }
+    if (initAuthPromise) return initAuthPromise;
+
+    initAuthPromise = (async () => {
+      const [auth, { getRedirectResult, onAuthStateChanged }] = await Promise.all([
+        getFirebaseAuth(),
+        import('firebase/auth'),
+      ]);
+
+      if (!auth) {
+        set({ loading: false });
+        initAuthPromise = null;
+        return;
+      }
+
+      if (!isNativeApp()) {
+        getRedirectResult(auth).catch((err) => {
+          if (err?.code !== 'auth/operation-not-supported-in-this-environment') {
+            console.warn('Redirect auth result error:', err);
+          }
+        });
+      }
+
+      onAuthStateChanged(auth, async (currentUser) => {
+        setActiveSyncUser(
+          currentUser
+            ? {
+                uid: currentUser.uid,
+                email: currentUser.email,
+                displayName: currentUser.displayName,
+              }
+            : null
+        );
+        set({ user: currentUser, loading: false });
+
+        if (currentUser) {
+          if (isManualAuthInProgress) return;
+          set({ syncStatus: 'syncing', syncMessage: 'Veriler eşitleniyor...' });
+          try {
+            const res = await smartSync(currentUser.uid, {
+              email: currentUser.email,
+              displayName: currentUser.displayName,
+            });
+            set({
+              syncStatus: 'synced',
+              syncMessage: res.message || 'Senkronize edildi',
+              lastSyncedAt: new Date().toLocaleTimeString('tr-TR', {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            });
+          } catch (err: any) {
+            console.error('İlk eşitleme hatası:', err);
+            set({ syncStatus: 'error', syncMessage: 'Eşitleme yapılamadı' });
+          }
+        } else {
+          set({ syncStatus: 'idle', syncMessage: null, lastSyncedAt: null });
+        }
+      });
+    })().catch((err) => {
+      console.warn('Auth başlatılırken bir sorun oluştu:', err);
+      initAuthPromise = null;
+      set({ loading: false });
+    });
+
+    return initAuthPromise;
+  };
 
   return {
     user: null,
@@ -143,69 +197,198 @@ export const useAuthStore = create<AuthState>((set, get) => {
     closeAuthModal: () => set({ isAuthModalOpen: false }),
     setAuthModalView: (authModalView) => set({ authModalView }),
 
+    initAuth,
+
     loginWithGoogle: async () => {
-      if (!configured || !auth) {
+      if (!configured) {
         throw new Error('Firebase henüz yapılandırılmamış. Lütfen .env dosyasını kontrol edin.');
       }
+      await initAuth();
+      const [auth, { GoogleAuthProvider, signInWithCredential, signInWithPopup, signInWithRedirect }] =
+        await Promise.all([getFirebaseAuth(), import('firebase/auth')]);
+      if (!auth) {
+        throw new Error('Firebase henüz yapılandırılmamış. Lütfen .env dosyasını kontrol edin.');
+      }
+
+      isManualAuthInProgress = true;
       try {
-        const result = await signInWithPopup(auth, googleProvider);
-        const user = result.user;
-        set({ isAuthModalOpen: false, syncStatus: 'syncing', syncMessage: 'Veriler eşitleniyor...' });
-
-        // Akıllı eşitleme
-        const res = await smartSync(user.uid, {
-          email: user.email,
-          displayName: user.displayName,
-        });
-
-        set({
-          syncStatus: 'synced',
-          syncMessage: res.message || 'Senkronize edildi',
-          lastSyncedAt: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
-        });
-      } catch (error: any) {
-        console.error('Google login error:', error);
-        // Mobilde popup engellendiğinde redirect dene
-        if (error.code === 'auth/popup-blocked' && auth) {
+        if (isNativeApp()) {
           try {
-            await signInWithRedirect(auth, googleProvider);
+            const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+            const nativeRes = await FirebaseAuthentication.signInWithGoogle();
+            const idToken = nativeRes.credential?.idToken;
+            if (!idToken) {
+              throw new Error('Google kimlik doğrulama belirteci alınamadı.');
+            }
+            const credential = GoogleAuthProvider.credential(idToken);
+            const result = await signInWithCredential(auth, credential);
+            const user = result.user;
+            setActiveSyncUser({
+              uid: user.uid,
+              email: user.email,
+              displayName: user.displayName,
+            });
+            set({
+              user,
+              loading: false,
+              isAuthModalOpen: false,
+              syncStatus: 'syncing',
+              syncMessage: 'Veriler eşitleniyor...',
+            });
+
+            try {
+              const res = await smartSync(user.uid, {
+                email: user.email,
+                displayName: user.displayName,
+              });
+              set({
+                syncStatus: 'synced',
+                syncMessage: res.message || 'Senkronize edildi',
+                lastSyncedAt: new Date().toLocaleTimeString('tr-TR', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }),
+              });
+            } catch (syncErr) {
+              console.warn('Post-login smartSync failed:', syncErr);
+              set({
+                syncStatus: 'error',
+                syncMessage: 'Giriş yapıldı ancak eşitleme başarısız oldu.',
+              });
+            }
             return;
-          } catch (redErr: any) {
-            throw new Error(getTurkishAuthError(redErr.code || ''));
+          } catch (error: any) {
+            console.error('Native Google login error:', error);
+            const rawCode = error?.code || error?.message || '';
+            throw new Error(getTurkishAuthError(String(rawCode)));
           }
         }
-        throw new Error(getTurkishAuthError(error.code || ''));
+
+        const googleProvider = await getGoogleAuthProvider();
+        try {
+          const result = await signInWithPopup(auth, googleProvider);
+          const user = result.user;
+          setActiveSyncUser({
+            uid: user.uid,
+            email: user.email,
+            displayName: user.displayName,
+          });
+          set({
+            user,
+            loading: false,
+            isAuthModalOpen: false,
+            syncStatus: 'syncing',
+            syncMessage: 'Veriler eşitleniyor...',
+          });
+
+          try {
+            const res = await smartSync(user.uid, {
+              email: user.email,
+              displayName: user.displayName,
+            });
+            set({
+              syncStatus: 'synced',
+              syncMessage: res.message || 'Senkronize edildi',
+              lastSyncedAt: new Date().toLocaleTimeString('tr-TR', {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            });
+          } catch (syncErr) {
+            console.warn('Post-login smartSync failed:', syncErr);
+            set({
+              syncStatus: 'error',
+              syncMessage: 'Giriş yapıldı ancak eşitleme başarısız oldu.',
+            });
+          }
+        } catch (error: any) {
+          console.error('Google login error:', error);
+          if (error.code === 'auth/popup-blocked') {
+            try {
+              await signInWithRedirect(auth, googleProvider);
+              return;
+            } catch (redErr: any) {
+              throw new Error(getTurkishAuthError(redErr.code || ''));
+            }
+          }
+          throw new Error(getTurkishAuthError(error.code || ''));
+        }
+      } finally {
+        isManualAuthInProgress = false;
       }
     },
 
     loginWithEmail: async (email: string, pass: string) => {
-      if (!configured || !auth) {
+      if (!configured) {
         throw new Error('Firebase henüz yapılandırılmamış. Lütfen .env dosyasını kontrol edin.');
       }
+      await initAuth();
+      const [auth, { signInWithEmailAndPassword }] = await Promise.all([
+        getFirebaseAuth(),
+        import('firebase/auth'),
+      ]);
+      if (!auth) {
+        throw new Error('Firebase henüz yapılandırılmamış. Lütfen .env dosyasını kontrol edin.');
+      }
+
+      isManualAuthInProgress = true;
       try {
         const result = await signInWithEmailAndPassword(auth, email, pass);
         const user = result.user;
-        set({ isAuthModalOpen: false, syncStatus: 'syncing', syncMessage: 'Veriler eşitleniyor...' });
-
-        const res = await smartSync(user.uid, {
+        setActiveSyncUser({
+          uid: user.uid,
           email: user.email,
           displayName: user.displayName,
         });
-
         set({
-          syncStatus: 'synced',
-          syncMessage: res.message || 'Senkronize edildi',
-          lastSyncedAt: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
+          user,
+          loading: false,
+          isAuthModalOpen: false,
+          syncStatus: 'syncing',
+          syncMessage: 'Veriler eşitleniyor...',
         });
+
+        try {
+          const res = await smartSync(user.uid, {
+            email: user.email,
+            displayName: user.displayName,
+          });
+          set({
+            syncStatus: 'synced',
+            syncMessage: res.message || 'Senkronize edildi',
+            lastSyncedAt: new Date().toLocaleTimeString('tr-TR', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          });
+        } catch (syncErr) {
+          console.warn('Post-login smartSync failed:', syncErr);
+          set({
+            syncStatus: 'error',
+            syncMessage: 'Giriş yapıldı ancak eşitleme başarısız oldu.',
+          });
+        }
       } catch (error: any) {
         throw new Error(getTurkishAuthError(error.code || ''));
+      } finally {
+        isManualAuthInProgress = false;
       }
     },
 
     registerWithEmail: async (email: string, pass: string, name?: string) => {
-      if (!configured || !auth) {
+      if (!configured) {
         throw new Error('Firebase henüz yapılandırılmamış. Lütfen .env dosyasını kontrol edin.');
       }
+      await initAuth();
+      const [auth, { createUserWithEmailAndPassword, updateProfile }] = await Promise.all([
+        getFirebaseAuth(),
+        import('firebase/auth'),
+      ]);
+      if (!auth) {
+        throw new Error('Firebase henüz yapılandırılmamış. Lütfen .env dosyasını kontrol edin.');
+      }
+
+      isManualAuthInProgress = true;
       try {
         const result = await createUserWithEmailAndPassword(auth, email, pass);
         const user = result.user;
@@ -214,26 +397,61 @@ export const useAuthStore = create<AuthState>((set, get) => {
           await updateProfile(user, { displayName: name.trim() });
         }
 
-        set({ isAuthModalOpen: false, syncStatus: 'syncing', syncMessage: 'Veriler buluta aktarılıyor...' });
-
-        // Yeni kayıt olan kullanıcının mevcut yerel verilerini doğrudan buluta aktar
-        await uploadLocalDataToCloud(user.uid, {
+        setActiveSyncUser({
+          uid: user.uid,
           email: user.email,
           displayName: name || user.displayName,
         });
-
         set({
-          syncStatus: 'synced',
-          syncMessage: 'Tüm verileriniz yeni hesabınıza yedeklendi.',
-          lastSyncedAt: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
+          user,
+          loading: false,
+          isAuthModalOpen: false,
+          syncStatus: 'syncing',
+          syncMessage: 'Veriler buluta aktarılıyor...',
         });
+
+        try {
+          await uploadLocalDataToCloud(user.uid, {
+            email: user.email,
+            displayName: name || user.displayName,
+          });
+          try {
+            localStorage.setItem(LAST_SYNCED_UID_KEY, user.uid);
+          } catch {
+            // ignore storage errors
+          }
+          set({
+            syncStatus: 'synced',
+            syncMessage: 'Tüm verileriniz yeni hesabınıza yedeklendi.',
+            lastSyncedAt: new Date().toLocaleTimeString('tr-TR', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          });
+        } catch (syncErr) {
+          console.warn('Initial upload after registration failed:', syncErr);
+          set({
+            syncStatus: 'error',
+            syncMessage: 'Hesap oluşturuldu ancak bulut yedeklemesi başarısız oldu.',
+          });
+        }
       } catch (error: any) {
         throw new Error(getTurkishAuthError(error.code || ''));
+      } finally {
+        isManualAuthInProgress = false;
       }
     },
 
     resetPassword: async (email: string) => {
-      if (!configured || !auth) {
+      if (!configured) {
+        throw new Error('Firebase henüz yapılandırılmamış. Lütfen .env dosyasını kontrol edin.');
+      }
+      await initAuth();
+      const [auth, { sendPasswordResetEmail }] = await Promise.all([
+        getFirebaseAuth(),
+        import('firebase/auth'),
+      ]);
+      if (!auth) {
         throw new Error('Firebase henüz yapılandırılmamış. Lütfen .env dosyasını kontrol edin.');
       }
       try {
@@ -244,8 +462,40 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     logout: async () => {
-      if (auth) {
-        await signOut(auth);
+      cancelAutoSync();
+      clearLastSyncedUid();
+      setActiveSyncUser(null);
+      if (configured) {
+        await initAuth();
+        const [auth, { signOut }] = await Promise.all([
+          getFirebaseAuth(),
+          import('firebase/auth'),
+        ]);
+        if (auth) {
+          await signOut(auth);
+        }
+      }
+      try {
+        await db.transaction(
+          'rw',
+          [db.exceptions, db.patterns, db.activePatterns, db.shiftTypes],
+          async () => {
+            await db.exceptions.clear();
+            await db.activePatterns.clear();
+            await db.patterns.clear();
+            await db.shiftTypes.clear();
+          }
+        );
+        localStorage.removeItem(LOCAL_MODIFIED_KEY);
+        await ensureDefaultShiftTypes();
+        await ensureDefaultPatterns();
+        useAppStore.setState({
+          employmentStartDate: null,
+          annualLeaveEntitlement: 14,
+          hasCompletedSetup: false,
+        });
+      } catch (clearErr) {
+        console.warn('Could not fully clear local data on logout:', clearErr);
       }
       set({
         user: null,
@@ -256,6 +506,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     syncNow: async () => {
+      await initAuth();
       const user = get().user;
       if (!user) return;
 
@@ -268,7 +519,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
         set({
           syncStatus: 'synced',
           syncMessage: 'Bulut yedeği güncellendi',
-          lastSyncedAt: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
+          lastSyncedAt: new Date().toLocaleTimeString('tr-TR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
         });
       } catch (err) {
         console.error('Manuel eşitleme hatası:', err);
@@ -277,8 +531,14 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     restoreNow: async () => {
+      await initAuth();
       const user = get().user;
-      if (!user || !firestore) return;
+      if (!user) return;
+      const [firestore, { doc, getDoc }] = await Promise.all([
+        getFirebaseFirestore(),
+        import('firebase/firestore'),
+      ]);
+      if (!firestore) return;
 
       set({ syncStatus: 'syncing', syncMessage: 'Buluttan geri yükleniyor...' });
       try {
@@ -289,9 +549,11 @@ export const useAuthStore = create<AuthState>((set, get) => {
           set({
             syncStatus: 'synced',
             syncMessage: 'Bulut verileri başarıyla geri yüklendi',
-            lastSyncedAt: new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }),
+            lastSyncedAt: new Date().toLocaleTimeString('tr-TR', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
           });
-          // Sayfayı veya görünümü tazelemek için bildirim veya reload
         } else {
           set({ syncStatus: 'error', syncMessage: 'Bulutta kayıtlı veri bulunamadı' });
         }

@@ -7,6 +7,18 @@ import {
   DEFAULT_SHIFT_DISPLAY_MODE,
 } from '../utils/calendarThemes';
 import { triggerAutoSync } from '../services/syncService';
+import i18n from '../i18n';
+
+export const CURRENT_SHIFT_SYSTEM_VERSION = 2;
+
+export interface ConfirmDialogOptions {
+  title: string;
+  subtitle?: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  variant?: 'danger' | 'primary';
+}
 
 export interface LeavePreview {
   id?: string;
@@ -48,6 +60,8 @@ export type OpportunityShiftFilter = 'ALL' | 'SINGLE' | 'DOUBLE' | 'BRIDGES' | '
 interface AppState {
   theme: 'light' | 'dark' | 'system';
   setTheme: (theme: 'light' | 'dark' | 'system') => void;
+  language: 'tr' | 'en';
+  setLanguage: (language: 'tr' | 'en') => void;
   calendarTheme: CalendarThemeId;
   setCalendarTheme: (calendarTheme: CalendarThemeId) => void;
   shiftDisplayMode: ShiftDisplayMode;
@@ -56,6 +70,10 @@ interface AppState {
   setEmploymentStartDate: (dateStr: string | null) => void;
   annualLeaveEntitlement: number;
   setAnnualLeaveEntitlement: (days: number) => void;
+  alarmLeadMinutes: number;
+  setAlarmLeadMinutes: (minutes: number) => void;
+  hapticsEnabled: boolean;
+  setHapticsEnabled: (enabled: boolean) => void;
   selectedDate: Date;
   setSelectedDate: (date: Date) => void;
   leavePreview: LeavePreview | null;
@@ -65,6 +83,8 @@ interface AppState {
   setIsDayDetailOpen: (open: boolean) => void;
   hasCompletedSetup: boolean;
   setHasCompletedSetup: (completed: boolean) => void;
+  shiftSystemVersion: number;
+  setShiftSystemVersion: (version: number) => void;
   isSetupModalOpen: boolean;
   setIsSetupModalOpen: (open: boolean) => void;
   isUpdateModalOpen: boolean;
@@ -93,11 +113,17 @@ interface AppState {
   setLeavePlanningCustomRange: (start: string, end: string) => void;
   globalToastMessage: string | null;
   showGlobalToast: (msg: string) => void;
+  confirmDialog: ConfirmDialogOptions | null;
+  requestConfirm: (options: ConfirmDialogOptions) => Promise<boolean>;
+  resolveConfirm: (accepted: boolean) => void;
   // Holiday highlight navigation state
   holidayHighlight: HolidayHighlight | null;
   setHolidayHighlight: (highlight: HolidayHighlight | null) => void;
   clearHolidayHighlight: () => void;
 }
+
+let globalToastTimer: ReturnType<typeof setTimeout> | null = null;
+let confirmResolver: ((accepted: boolean) => void) | null = null;
 
 export const useAppStore = create<AppState>()(
   persist(
@@ -105,28 +131,41 @@ export const useAppStore = create<AppState>()(
       theme: 'system',
       setTheme: (theme) => {
         set({ theme });
-        triggerAutoSync();
+        triggerAutoSync(1500, false);
+      },
+      language: 'tr',
+      setLanguage: (language) => {
+        set({ language });
+        void i18n.changeLanguage(language);
+        if (typeof document !== 'undefined') {
+          document.documentElement.lang = language;
+        }
+        triggerAutoSync(1500, false);
       },
       calendarTheme: DEFAULT_CALENDAR_THEME,
       setCalendarTheme: (calendarTheme) => {
         set({ calendarTheme });
-        triggerAutoSync();
+        triggerAutoSync(1500, false);
       },
       shiftDisplayMode: DEFAULT_SHIFT_DISPLAY_MODE,
       setShiftDisplayMode: (shiftDisplayMode) => {
         set({ shiftDisplayMode });
-        triggerAutoSync();
+        triggerAutoSync(1500, false);
       },
       employmentStartDate: null,
       setEmploymentStartDate: (employmentStartDate) => {
         set({ employmentStartDate });
-        triggerAutoSync();
+        triggerAutoSync(1500, false);
       },
       annualLeaveEntitlement: 14, // Default to 14 days (standard minimum in Turkey)
       setAnnualLeaveEntitlement: (annualLeaveEntitlement) => {
         set({ annualLeaveEntitlement });
-        triggerAutoSync();
+        triggerAutoSync(1500, false);
       },
+      alarmLeadMinutes: 60,
+      setAlarmLeadMinutes: (alarmLeadMinutes) => set({ alarmLeadMinutes }),
+      hapticsEnabled: true,
+      setHapticsEnabled: (hapticsEnabled) => set({ hapticsEnabled }),
       selectedDate: new Date(),
       setSelectedDate: (date) => set({ selectedDate: date }),
       leavePreview: null,
@@ -140,7 +179,12 @@ export const useAppStore = create<AppState>()(
       hasCompletedSetup: false,
       setHasCompletedSetup: (hasCompletedSetup) => {
         set({ hasCompletedSetup });
-        triggerAutoSync();
+        triggerAutoSync(1500, false);
+      },
+      shiftSystemVersion: 0,
+      setShiftSystemVersion: (shiftSystemVersion) => {
+        set({ shiftSystemVersion });
+        triggerAutoSync(1500, false);
       },
       isSetupModalOpen: false,
       setIsSetupModalOpen: (isSetupModalOpen) => set({ isSetupModalOpen }),
@@ -191,22 +235,55 @@ export const useAppStore = create<AppState>()(
         set({ leavePlanningCustomStart, leavePlanningCustomEnd }),
       globalToastMessage: null,
       showGlobalToast: (msg: string) => {
+        if (globalToastTimer) {
+          clearTimeout(globalToastTimer);
+        }
         set({ globalToastMessage: msg });
-        setTimeout(() => {
-          set((state) => (state.globalToastMessage === msg ? { globalToastMessage: null } : {}));
+        globalToastTimer = setTimeout(() => {
+          set({ globalToastMessage: null });
+          globalToastTimer = null;
         }, 3500);
+      },
+      confirmDialog: null,
+      requestConfirm: (options: ConfirmDialogOptions) =>
+        new Promise<boolean>((resolve) => {
+          if (confirmResolver) {
+            confirmResolver(false);
+          }
+          confirmResolver = resolve;
+          set({ confirmDialog: options });
+        }),
+      resolveConfirm: (accepted: boolean) => {
+        const resolver = confirmResolver;
+        confirmResolver = null;
+        set({ confirmDialog: null });
+        if (resolver) {
+          resolver(accepted);
+        }
       },
     }),
     {
       name: 'vardiya-settings',
       partialize: (state) => ({
         theme: state.theme,
+        language: state.language,
         calendarTheme: state.calendarTheme,
         shiftDisplayMode: state.shiftDisplayMode,
         employmentStartDate: state.employmentStartDate,
         annualLeaveEntitlement: state.annualLeaveEntitlement,
+        alarmLeadMinutes: state.alarmLeadMinutes,
+        hapticsEnabled: state.hapticsEnabled,
         hasCompletedSetup: state.hasCompletedSetup,
+        shiftSystemVersion: state.shiftSystemVersion,
       }),
+      onRehydrateStorage: () => (state) => {
+        if (state?.language === 'en' || state?.language === 'tr') {
+          void i18n.changeLanguage(state.language);
+          if (typeof document !== 'undefined') {
+            document.documentElement.lang = state.language;
+          }
+        }
+      },
     }
   )
 );

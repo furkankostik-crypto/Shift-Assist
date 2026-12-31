@@ -1,7 +1,14 @@
 /**
  * Safe and cross-platform Haptic Vibration Feedback utility for mobile touch devices.
- * Supports Android Vibration API and gracefully falls back on iOS Safari / unsupported environments.
+ * Uses @capacitor/haptics in native apps and falls back to Android Vibration API on web.
  */
+import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+import { isNativeApp } from './platform';
+import { useAppStore } from '../store/useAppStore';
+
+function isHapticsEnabled(): boolean {
+  return useAppStore.getState().hapticsEnabled;
+}
 
 function canVibrate(): boolean {
   return (
@@ -16,6 +23,11 @@ function canVibrate(): boolean {
  * Very light tick (10ms) - ideal for tapping days in calendar, toggle switches, or buttons.
  */
 export function hapticTap(): void {
+  if (!isHapticsEnabled()) return;
+  if (isNativeApp()) {
+    Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
+    return;
+  }
   if (!canVibrate()) return;
   try {
     navigator.vibrate(10);
@@ -26,6 +38,11 @@ export function hapticTap(): void {
  * Slightly pronounced tick (16ms) - ideal for month swipe transitions or selecting items.
  */
 export function hapticSelection(): void {
+  if (!isHapticsEnabled()) return;
+  if (isNativeApp()) {
+    Haptics.selectionChanged().catch(() => {});
+    return;
+  }
   if (!canVibrate()) return;
   try {
     navigator.vibrate(16);
@@ -37,6 +54,11 @@ export function hapticSelection(): void {
  * (adding leave, saving shift, cloud sync complete).
  */
 export function hapticSuccess(): void {
+  if (!isHapticsEnabled()) return;
+  if (isNativeApp()) {
+    Haptics.notification({ type: NotificationType.Success }).catch(() => {});
+    return;
+  }
   if (!canVibrate()) return;
   try {
     navigator.vibrate([15, 35, 20]);
@@ -47,6 +69,11 @@ export function hapticSuccess(): void {
  * Noticeable warning pulse - ideal for removing an exception or deleting an item.
  */
 export function hapticWarning(): void {
+  if (!isHapticsEnabled()) return;
+  if (isNativeApp()) {
+    Haptics.notification({ type: NotificationType.Warning }).catch(() => {});
+    return;
+  }
   if (!canVibrate()) return;
   try {
     navigator.vibrate([25, 45, 25]);
@@ -57,6 +84,17 @@ export function hapticWarning(): void {
  * Medium pulse for important confirmations or drawer actions.
  */
 export function hapticImpact(intensity: 'light' | 'medium' | 'heavy' = 'light'): void {
+  if (!isHapticsEnabled()) return;
+  if (isNativeApp()) {
+    const style =
+      intensity === 'heavy'
+        ? ImpactStyle.Heavy
+        : intensity === 'medium'
+          ? ImpactStyle.Medium
+          : ImpactStyle.Light;
+    Haptics.impact({ style }).catch(() => {});
+    return;
+  }
   if (!canVibrate()) return;
   try {
     const ms = intensity === 'heavy' ? 40 : intensity === 'medium' ? 24 : 12;

@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { format, addDays } from 'date-fns';
 import { tr, enUS } from 'date-fns/locale';
 import { Calendar, Check, X, Sparkles, Clock, ArrowRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { ShiftPattern, ShiftDay } from '../db/db';
+import { useModalKeyboard } from '../utils/backButton';
 
 interface SetPatternStartDateModalProps {
   isOpen: boolean;
@@ -30,6 +31,14 @@ export const SetPatternStartDateModal = ({
   const [selectedDate, setSelectedDate] = useState<string>(
     initialDate || todayStr
   );
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedDate(initialDate || format(new Date(), 'yyyy-MM-dd'));
+    }
+  }, [isOpen, initialDate]);
+
+  useModalKeyboard(isOpen && !!pattern, onClose);
 
   if (!isOpen || !pattern) return null;
 
@@ -78,6 +87,8 @@ export const SetPatternStartDateModal = ({
 
         {/* Dialog Content */}
         <motion.div
+          role="dialog"
+          aria-modal="true"
           initial={{ scale: 0.92, opacity: 0, y: 15 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
           exit={{ scale: 0.92, opacity: 0, y: 15 }}
@@ -103,6 +114,7 @@ export const SetPatternStartDateModal = ({
             <button
               type="button"
               onClick={onClose}
+              aria-label="Kapat"
               className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />

@@ -13,13 +13,13 @@ describe('QuickTeamSelectorSheet', () => {
       {
         id: 'pattern-d1',
         name: 'D-1 Ekibi',
-        cycleLength: 32,
+        cycleLength: 48,
         days: [{ dayIndex: 1, type: 'WORK', name: 'Gündüz', color: '#10b981' }],
       },
       {
         id: 'pattern-d2',
         name: 'D-2 Ekibi',
-        cycleLength: 32,
+        cycleLength: 48,
         days: [{ dayIndex: 1, type: 'WORK', name: 'Gece', color: '#6366f1' }],
       },
     ]);
@@ -102,5 +102,67 @@ describe('QuickTeamSelectorSheet', () => {
     fireEvent.click(bottomCloseBtn);
 
     expect(handleClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not append " Ekibi" to custom patterns and displays real cycleLength', async () => {
+    await db.patterns.put({
+      id: 'custom-4-2',
+      name: '4 Çalış 2 İzin',
+      cycleLength: 6,
+      days: [
+        { dayIndex: 1, type: 'WORK', name: 'Sabah', color: '#3b82f6' },
+        { dayIndex: 2, type: 'WORK', name: 'Sabah', color: '#3b82f6' },
+        { dayIndex: 3, type: 'WORK', name: 'Sabah', color: '#3b82f6' },
+        { dayIndex: 4, type: 'WORK', name: 'Sabah', color: '#3b82f6' },
+        { dayIndex: 5, type: 'REST', name: 'Off', color: '#10b981' },
+        { dayIndex: 6, type: 'REST', name: 'Off', color: '#10b981' },
+      ],
+    });
+
+    await db.activePatterns.clear();
+    await db.activePatterns.put({
+      id: 'default-active-pattern',
+      patternId: 'custom-4-2',
+      startDate: '2026-03-01',
+    });
+
+    render(
+      <MemoryRouter>
+        <QuickTeamSelectorSheet isOpen={true} onClose={vi.fn()} />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText('4 Çalış 2 İzin').length).toBeGreaterThanOrEqual(1);
+    });
+    expect(screen.queryByText('4 Çalış 2 İzin Ekibi')).not.toBeInTheDocument();
+    expect(screen.getAllByText('6 Günlük Döngü').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('48 Günlük Döngü')).not.toBeInTheDocument();
+  });
+
+  it('requires explicit confirmation in migrationMode and ignores Escape key', async () => {
+    const handleClose = vi.fn();
+    const handleConfirmMigration = vi.fn();
+
+    render(
+      <MemoryRouter>
+        <QuickTeamSelectorSheet
+          isOpen={true}
+          migrationMode={true}
+          onClose={handleClose}
+          onConfirmMigration={handleConfirmMigration}
+        />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Vardiya Sistemi Güncellendi')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /kapat/i })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(handleClose).not.toHaveBeenCalled();
+    expect(handleConfirmMigration).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bu Ekiple Devam Et' }));
+    expect(handleConfirmMigration).toHaveBeenCalledTimes(1);
   });
 });

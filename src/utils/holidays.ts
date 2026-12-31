@@ -178,21 +178,21 @@ const dynamicHolidays: Holiday[] = [
   { date: '2026-05-30', name: 'Kurban Bayramı 4. Gün', shortName: 'Kurban B. 4', type: 'religious', isOfficial: true },
 
   // 2027
-  { date: '2027-03-09', name: 'Ramazan Bayramı Arifesi', shortName: 'Ramazan Arifesi', type: 'eve', isHalfDay: true, isOfficial: true },
-  { date: '2027-03-10', name: 'Ramazan Bayramı 1. Gün', shortName: 'Ramazan B. 1', type: 'religious', isOfficial: true },
-  { date: '2027-03-11', name: 'Ramazan Bayramı 2. Gün', shortName: 'Ramazan B. 2', type: 'religious', isOfficial: true },
-  { date: '2027-03-12', name: 'Ramazan Bayramı 3. Gün', shortName: 'Ramazan B. 3', type: 'religious', isOfficial: true },
-  { date: '2027-05-16', name: 'Kurban Bayramı Arifesi', shortName: 'Kurban Arifesi', type: 'eve', isHalfDay: true, isOfficial: true },
-  { date: '2027-05-17', name: 'Kurban Bayramı 1. Gün', shortName: 'Kurban B. 1', type: 'religious', isOfficial: true },
-  { date: '2027-05-18', name: 'Kurban Bayramı 2. Gün', shortName: 'Kurban B. 2', type: 'religious', isOfficial: true },
-  { date: '2027-05-19', name: 'Kurban Bayramı 3. Gün', shortName: 'Kurban B. 3', type: 'religious', isOfficial: true },
-  { date: '2027-05-20', name: 'Kurban Bayramı 4. Gün', shortName: 'Kurban B. 4', type: 'religious', isOfficial: true },
+  { date: '2027-03-08', name: 'Ramazan Bayramı Arifesi', shortName: 'Ramazan Arifesi', type: 'eve', isHalfDay: true, isOfficial: true },
+  { date: '2027-03-09', name: 'Ramazan Bayramı 1. Gün', shortName: 'Ramazan B. 1', type: 'religious', isOfficial: true },
+  { date: '2027-03-10', name: 'Ramazan Bayramı 2. Gün', shortName: 'Ramazan B. 2', type: 'religious', isOfficial: true },
+  { date: '2027-03-11', name: 'Ramazan Bayramı 3. Gün', shortName: 'Ramazan B. 3', type: 'religious', isOfficial: true },
+  { date: '2027-05-15', name: 'Kurban Bayramı Arifesi', shortName: 'Kurban Arifesi', type: 'eve', isHalfDay: true, isOfficial: true },
+  { date: '2027-05-16', name: 'Kurban Bayramı 1. Gün', shortName: 'Kurban B. 1', type: 'religious', isOfficial: true },
+  { date: '2027-05-17', name: 'Kurban Bayramı 2. Gün', shortName: 'Kurban B. 2', type: 'religious', isOfficial: true },
+  { date: '2027-05-18', name: 'Kurban Bayramı 3. Gün', shortName: 'Kurban B. 3', type: 'religious', isOfficial: true },
+  { date: '2027-05-19', name: 'Kurban Bayramı 4. Gün', shortName: 'Kurban B. 4', type: 'religious', isOfficial: true },
 
   // 2028
-  { date: '2028-02-26', name: 'Ramazan Bayramı Arifesi', shortName: 'Ramazan Arifesi', type: 'eve', isHalfDay: true, isOfficial: true },
-  { date: '2028-02-27', name: 'Ramazan Bayramı 1. Gün', shortName: 'Ramazan B. 1', type: 'religious', isOfficial: true },
-  { date: '2028-02-28', name: 'Ramazan Bayramı 2. Gün', shortName: 'Ramazan B. 2', type: 'religious', isOfficial: true },
-  { date: '2028-02-29', name: 'Ramazan Bayramı 3. Gün', shortName: 'Ramazan B. 3', type: 'religious', isOfficial: true },
+  { date: '2028-02-25', name: 'Ramazan Bayramı Arifesi', shortName: 'Ramazan Arifesi', type: 'eve', isHalfDay: true, isOfficial: true },
+  { date: '2028-02-26', name: 'Ramazan Bayramı 1. Gün', shortName: 'Ramazan B. 1', type: 'religious', isOfficial: true },
+  { date: '2028-02-27', name: 'Ramazan Bayramı 2. Gün', shortName: 'Ramazan B. 2', type: 'religious', isOfficial: true },
+  { date: '2028-02-28', name: 'Ramazan Bayramı 3. Gün', shortName: 'Ramazan B. 3', type: 'religious', isOfficial: true },
   { date: '2028-05-04', name: 'Kurban Bayramı Arifesi', shortName: 'Kurban Arifesi', type: 'eve', isHalfDay: true, isOfficial: true },
   { date: '2028-05-05', name: 'Kurban Bayramı 1. Gün', shortName: 'Kurban B. 1', type: 'religious', isOfficial: true },
   { date: '2028-05-06', name: 'Kurban Bayramı 2. Gün', shortName: 'Kurban B. 2', type: 'religious', isOfficial: true },
@@ -200,10 +200,10 @@ const dynamicHolidays: Holiday[] = [
   { date: '2028-05-08', name: 'Kurban Bayramı 4. Gün', shortName: 'Kurban B. 4', type: 'religious', isOfficial: true },
 
   // 2029
-  { date: '2029-02-14', name: 'Ramazan Bayramı Arifesi', shortName: 'Ramazan Arifesi', type: 'eve', isHalfDay: true, isOfficial: true },
-  { date: '2029-02-15', name: 'Ramazan Bayramı 1. Gün', shortName: 'Ramazan B. 1', type: 'religious', isOfficial: true },
-  { date: '2029-02-16', name: 'Ramazan Bayramı 2. Gün', shortName: 'Ramazan B. 2', type: 'religious', isOfficial: true },
-  { date: '2029-02-17', name: 'Ramazan Bayramı 3. Gün', shortName: 'Ramazan B. 3', type: 'religious', isOfficial: true },
+  { date: '2029-02-13', name: 'Ramazan Bayramı Arifesi', shortName: 'Ramazan Arifesi', type: 'eve', isHalfDay: true, isOfficial: true },
+  { date: '2029-02-14', name: 'Ramazan Bayramı 1. Gün', shortName: 'Ramazan B. 1', type: 'religious', isOfficial: true },
+  { date: '2029-02-15', name: 'Ramazan Bayramı 2. Gün', shortName: 'Ramazan B. 2', type: 'religious', isOfficial: true },
+  { date: '2029-02-16', name: 'Ramazan Bayramı 3. Gün', shortName: 'Ramazan B. 3', type: 'religious', isOfficial: true },
   { date: '2029-04-23', name: 'Kurban Bayramı Arifesi', shortName: 'Kurban Arifesi', type: 'eve', isHalfDay: true, isOfficial: true },
   { date: '2029-04-24', name: 'Kurban Bayramı 1. Gün', shortName: 'Kurban B. 1', type: 'religious', isOfficial: true },
   { date: '2029-04-25', name: 'Kurban Bayramı 2. Gün', shortName: 'Kurban B. 2', type: 'religious', isOfficial: true },
@@ -288,17 +288,41 @@ export function formatToFullDateFast(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-export function getHolidayDetail(date: Date): HolidayDetail | null {
-  const fullDate = formatToFullDateFast(date);
-  // Dynamic (religious / exact date) takes precedence - O(1)
+const mergedHolidaysCache = new Map<string, HolidayDetail>();
+const schoolHolidaysYearCache = new Map<number, SchoolHolidayPeriod[]>();
+const holidaysYearCache = new Map<number, YearHolidayItem[]>();
+
+export function getHolidayDetailByDateStr(dateStr: string): HolidayDetail | null {
+  if (!dateStr || dateStr.length < 10) return null;
+  const fullDate = dateStr.length === 10 ? dateStr : dateStr.slice(0, 10);
+  const monthDay = fullDate.slice(5);
   const dynamic = dynamicHolidaysMap.get(fullDate);
-  if (dynamic) return dynamic;
-
-  const monthDay = formatToMonthDayFast(date);
   const fixed = fixedHolidaysMap.get(monthDay);
-  if (fixed) return fixed;
 
-  return null;
+  if (fixed && dynamic) {
+    let merged = mergedHolidaysCache.get(fullDate);
+    if (!merged) {
+      const hasFullOfficial =
+        Boolean(fixed.isOfficial && !fixed.isHalfDay) ||
+        Boolean(dynamic.isOfficial && !dynamic.isHalfDay);
+      merged = {
+        name: `${fixed.name} / ${dynamic.name}`,
+        shortName: `${fixed.shortName} / ${dynamic.shortName}`,
+        type: fixed.isOfficial && !fixed.isHalfDay ? fixed.type : dynamic.type,
+        isOfficial: Boolean(fixed.isOfficial || dynamic.isOfficial),
+        isHalfDay: Boolean((dynamic.isHalfDay || fixed.isHalfDay) && !hasFullOfficial),
+        description: `${fixed.description || fixed.name} • ${dynamic.description || dynamic.name}`,
+      };
+      mergedHolidaysCache.set(fullDate, merged);
+    }
+    return merged;
+  }
+
+  return dynamic || fixed || null;
+}
+
+export function getHolidayDetail(date: Date): HolidayDetail | null {
+  return getHolidayDetailByDateStr(formatToFullDateFast(date));
 }
 
 export function getHolidayForDate(date: Date): string | null {
@@ -460,8 +484,8 @@ const schoolHolidaysData: RawSchoolPeriod[] = [
   {
     name: '2. Dönem Ara Tatili',
     shortName: '2. Ara Tatil',
-    startDateStr: '2026-04-04',
-    endDateStr: '2026-04-12',
+    startDateStr: '2026-03-14',
+    endDateStr: '2026-03-22',
     termType: 'midterm2',
     academicYear: '2025-2026',
     description: 'MEB 2025-2026 2. Dönem Ara Tatili • 9 Gün',
@@ -469,11 +493,11 @@ const schoolHolidaysData: RawSchoolPeriod[] = [
   {
     name: 'Yaz Tatili',
     shortName: 'Yaz Tatili',
-    startDateStr: '2026-06-19',
-    endDateStr: '2026-09-06',
+    startDateStr: '2026-06-27',
+    endDateStr: '2026-09-13',
     termType: 'summer',
     academicYear: '2025-2026',
-    description: 'MEB 2025-2026 Yaz Tatili • 80 Gün',
+    description: 'MEB 2025-2026 Yaz Tatili • 79 Gün',
   },
   {
     name: '1. Dönem Ara Tatili',
@@ -498,8 +522,8 @@ const schoolHolidaysData: RawSchoolPeriod[] = [
   {
     name: '2. Dönem Ara Tatili',
     shortName: '2. Ara Tatil',
-    startDateStr: '2027-04-10',
-    endDateStr: '2027-04-18',
+    startDateStr: '2027-03-06',
+    endDateStr: '2027-03-14',
     termType: 'midterm2',
     academicYear: '2026-2027',
     description: 'MEB 2026-2027 2. Dönem Ara Tatili • 9 Gün',
@@ -507,11 +531,11 @@ const schoolHolidaysData: RawSchoolPeriod[] = [
   {
     name: 'Yaz Tatili',
     shortName: 'Yaz Tatili',
-    startDateStr: '2027-06-18',
-    endDateStr: '2027-09-05',
+    startDateStr: '2027-06-26',
+    endDateStr: '2027-09-12',
     termType: 'summer',
     academicYear: '2026-2027',
-    description: 'MEB 2026-2027 Yaz Tatili • 80 Gün',
+    description: 'MEB 2026-2027 Yaz Tatili • 79 Gün',
   },
   {
     name: '1. Dönem Ara Tatili',
@@ -644,8 +668,11 @@ function parseDateYMD(str: string): Date {
 }
 
 export function getSchoolHolidaysForYear(year: number): SchoolHolidayPeriod[] {
+  const cached = schoolHolidaysYearCache.get(year);
+  if (cached) return cached;
+
   const yearPrefix = `${year}-`;
-  return schoolHolidaysData
+  const result = schoolHolidaysData
     .filter((p) => p.startDateStr.startsWith(yearPrefix))
     .map((p) => {
       const startDate = parseDateYMD(p.startDateStr);
@@ -668,6 +695,8 @@ export function getSchoolHolidaysForYear(year: number): SchoolHolidayPeriod[] {
       };
     })
     .sort((a, b) => a.startDateStr.localeCompare(b.startDateStr));
+  schoolHolidaysYearCache.set(year, result);
+  return result;
 }
 
 export function schoolPeriodToHolidayItem(period: SchoolHolidayPeriod): YearHolidayItem {
@@ -698,7 +727,10 @@ export function getSchoolHolidayForDate(date: Date): SchoolHolidayPeriod | null 
 export const SUPPORTED_HOLIDAY_YEARS = [2024, 2025, 2026, 2027, 2028, 2029, 2030];
 
 export function getHolidaysForYear(year: number): YearHolidayItem[] {
-  const items: YearHolidayItem[] = [];
+  const cached = holidaysYearCache.get(year);
+  if (cached) return cached;
+
+  const byDate = new Map<string, YearHolidayItem>();
   const yearPrefix = `${year}-`;
 
   // 1. Fixed holidays for the given year
@@ -707,7 +739,7 @@ export function getHolidaysForYear(year: number): YearHolidayItem[] {
     const [mStr, dStr] = h.date.split('-');
     const dateObj = new Date(year, Number(mStr) - 1, Number(dStr));
     const isOfficial = h.isOfficial ?? (h.type === 'national' || h.type === 'eve');
-    items.push({
+    byDate.set(dateStr, {
       id: `fixed-${dateStr}-${h.shortName}`,
       dateStr,
       date: dateObj,
@@ -720,32 +752,52 @@ export function getHolidaysForYear(year: number): YearHolidayItem[] {
     });
   }
 
-  // 2. Dynamic (religious) holidays for the given year
+  // 2. Dynamic (religious) holidays for the given year, merging collisions
   for (const h of dynamicHolidays) {
     if (h.date.startsWith(yearPrefix)) {
       const [yStr, mStr, dStr] = h.date.split('-');
       const dateObj = new Date(Number(yStr), Number(mStr) - 1, Number(dStr));
       const isOfficial = h.isOfficial ?? true;
-      items.push({
-        id: `dynamic-${h.date}-${h.shortName}`,
-        dateStr: h.date,
-        date: dateObj,
-        name: h.name,
-        shortName: h.shortName,
-        type: h.type,
-        isHalfDay: Boolean(h.isHalfDay),
-        isOfficial,
-        description:
-          h.description ||
-          (h.isHalfDay
-            ? 'Arife Günü • Yarım Gün Tatil (13:00 Sonrası)'
-            : `${h.name} • Resmi Tatil`),
-      });
+      const isHalfDay = Boolean(h.isHalfDay);
+      const description =
+        h.description ||
+        (h.isHalfDay
+          ? 'Arife Günü • Yarım Gün Tatil (13:00 Sonrası)'
+          : `${h.name} • Resmi Tatil`);
+
+      const existing = byDate.get(h.date);
+      if (existing) {
+        const hasFullOfficial =
+          Boolean(existing.isOfficial && !existing.isHalfDay) ||
+          Boolean(isOfficial && !isHalfDay);
+        byDate.set(h.date, {
+          ...existing,
+          name: `${existing.name} / ${h.name}`,
+          shortName: `${existing.shortName} / ${h.shortName}`,
+          type: existing.isOfficial && !existing.isHalfDay ? existing.type : h.type,
+          isOfficial: Boolean(existing.isOfficial || isOfficial),
+          isHalfDay: Boolean((existing.isHalfDay || isHalfDay) && !hasFullOfficial),
+          description: `${existing.description} • ${description}`,
+        });
+      } else {
+        byDate.set(h.date, {
+          id: `dynamic-${h.date}-${h.shortName}`,
+          dateStr: h.date,
+          date: dateObj,
+          name: h.name,
+          shortName: h.shortName,
+          type: h.type,
+          isHalfDay,
+          isOfficial,
+          description,
+        });
+      }
     }
   }
 
-  items.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
-  return items;
+  const result = Array.from(byDate.values()).sort((a, b) => a.dateStr.localeCompare(b.dateStr));
+  holidaysYearCache.set(year, result);
+  return result;
 }
 
 /**

@@ -1,15 +1,18 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { useAppStore } from '../useAppStore';
+import { useAppStore, CURRENT_SHIFT_SYSTEM_VERSION } from '../useAppStore';
 
 describe('useAppStore - State Management', () => {
   beforeEach(() => {
     // Reset to initial state
     useAppStore.setState({
       theme: 'system',
+      language: 'tr',
       calendarTheme: 'modern-rounded',
       shiftDisplayMode: 'both',
       employmentStartDate: null,
       annualLeaveEntitlement: 14,
+      alarmLeadMinutes: 60,
+      hapticsEnabled: true,
       isLeavePlanningOpen: false,
       isLeavePlanningMinimized: false,
       leavePlanningStep: 'METHOD',
@@ -18,6 +21,7 @@ describe('useAppStore - State Management', () => {
       leavePlanningShift: 'ALL',
       leavePreview: null,
       globalToastMessage: null,
+      confirmDialog: null,
     });
   });
 
@@ -85,5 +89,50 @@ describe('useAppStore - State Management', () => {
 
     useAppStore.getState().clearHolidayHighlight();
     expect(useAppStore.getState().holidayHighlight).toBeNull();
+  });
+
+  it('should update alarmLeadMinutes and hapticsEnabled defaults', () => {
+    expect(useAppStore.getState().alarmLeadMinutes).toBe(60);
+    expect(useAppStore.getState().hapticsEnabled).toBe(true);
+
+    useAppStore.getState().setAlarmLeadMinutes(45);
+    useAppStore.getState().setHapticsEnabled(false);
+
+    expect(useAppStore.getState().alarmLeadMinutes).toBe(45);
+    expect(useAppStore.getState().hapticsEnabled).toBe(false);
+  });
+
+  it('should update language and document lang attribute', () => {
+    expect(useAppStore.getState().language).toBe('tr');
+    useAppStore.getState().setLanguage('en');
+    expect(useAppStore.getState().language).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
+    useAppStore.getState().setLanguage('tr');
+    expect(useAppStore.getState().language).toBe('tr');
+    expect(document.documentElement.lang).toBe('tr');
+  });
+
+  it('should resolve requestConfirm promises properly', async () => {
+    const p1 = useAppStore.getState().requestConfirm({
+      title: 'Sil',
+      message: 'Emin misiniz?',
+    });
+    expect(useAppStore.getState().confirmDialog?.title).toBe('Sil');
+    useAppStore.getState().resolveConfirm(true);
+    expect(await p1).toBe(true);
+    expect(useAppStore.getState().confirmDialog).toBeNull();
+
+    const p2 = useAppStore.getState().requestConfirm({
+      title: 'İptal Testi',
+      message: 'Vazgeçilecek.',
+    });
+    useAppStore.getState().resolveConfirm(false);
+    expect(await p2).toBe(false);
+  });
+
+  it('should track shiftSystemVersion for one-time migration', () => {
+    expect(useAppStore.getState().shiftSystemVersion).toBe(0);
+    useAppStore.getState().setShiftSystemVersion(CURRENT_SHIFT_SYSTEM_VERSION);
+    expect(useAppStore.getState().shiftSystemVersion).toBe(CURRENT_SHIFT_SYSTEM_VERSION);
   });
 });

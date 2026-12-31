@@ -9,12 +9,19 @@
     "dev:mobile": "node scripts/mobile-dev.mjs",
     "dev:tunnel": "code tunnel",
     "build": "tsc -b && vite build",
+    "build:android": "tsc -b && vite build --mode capacitor",
+    "cap:sync": "npm run build:android && npx cap sync android",
+    "cap:open": "npx cap open android",
     "lint": "oxlint",
     "test": "vitest run",
     "test:watch": "vitest",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor-firebase/authentication": "^8.7.0",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/haptics": "^8.0.2",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "dexie": "^4.4.5",
@@ -32,6 +39,8 @@
     "zustand": "^5.0.15"
   },
   "devDependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/cli": "^8.7.1",
     "@tailwindcss/vite": "^4.3.3",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",

@@ -19,6 +19,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type ShiftType } from '../db/db';
 import { useAppStore } from '../store/useAppStore';
+import { useShallow } from 'zustand/react/shallow';
 import {
   getHolidaysForYear,
   getSchoolHolidaysForYear,
@@ -38,7 +39,15 @@ export const HolidaysPage: React.FC = () => {
   const navigate = useNavigate();
   const dateLocale = i18n.language?.startsWith('tr') ? tr : enUS;
 
-  const { setSelectedDate, setIsDayDetailOpen, holidayHighlight, setHolidayHighlight } = useAppStore();
+  const { setSelectedDate, setIsDayDetailOpen, holidayHighlight, setHolidayHighlight } =
+    useAppStore(
+      useShallow((s) => ({
+        setSelectedDate: s.setSelectedDate,
+        setIsDayDetailOpen: s.setIsDayDetailOpen,
+        holidayHighlight: s.holidayHighlight,
+        setHolidayHighlight: s.setHolidayHighlight,
+      }))
+    );
 
   const currentYear = new Date().getFullYear();
   const initialYear = SUPPORTED_HOLIDAY_YEARS.includes(currentYear)
@@ -54,22 +63,24 @@ export const HolidaysPage: React.FC = () => {
     (holidayHighlight?.filterTab as FilterTab) || 'OFFICIAL'
   );
 
-  // Load shift data to show which shift falls on each holiday
+  // Load active pattern and year-bounded exceptions for holiday shift badges
   const dbData = useLiveQuery(async () => {
-    const [patterns, activePatterns, exceptions, shiftTypes] = await Promise.all([
-      db.patterns.toArray(),
+    const yStart = `${selectedYear}-01-01`;
+    const yEnd = `${selectedYear}-12-31`;
+    const [activePatterns, exceptions, shiftTypes] = await Promise.all([
       db.activePatterns.toArray(),
-      db.exceptions.toArray(),
+      db.exceptions.where('date').between(yStart, yEnd, true, true).toArray(),
       db.shiftTypes.toArray(),
     ]);
-    return { patterns, activePatterns, exceptions, shiftTypes };
-  }, []);
+    const activePatternObj = activePatterns[0];
+    const currentPattern = activePatternObj?.patternId
+      ? await db.patterns.get(activePatternObj.patternId)
+      : undefined;
+    return { currentPattern, activePatternObj, exceptions, shiftTypes };
+  }, [selectedYear]);
 
-  const activePatternObj = dbData?.activePatterns?.[0];
-  const currentPattern = useMemo(
-    () => dbData?.patterns?.find((p) => p.id === activePatternObj?.patternId),
-    [dbData?.patterns, activePatternObj?.patternId]
-  );
+  const activePatternObj = dbData?.activePatternObj;
+  const currentPattern = dbData?.currentPattern;
 
   const shiftTypesMap = useMemo(() => {
     const map = new Map<string, ShiftType>();
@@ -212,6 +223,77 @@ export const HolidaysPage: React.FC = () => {
 
   const today = useMemo(() => startOfDay(new Date()), []);
 
+  // Precompute holiday view models outside JSX render loop
+  const enrichedHolidays = useMemo(() => {
+    return filteredHolidays.map((item) => {
+      const isSchoolRange = Boolean(item.isRange || item.type === 'school');
+      if (isSchoolRange) {
+        const isOngoing = item.endDate
+          ? differenceInCalendarDays(today, item.date) >= 0 &&
+            differenceInCalendarDays(item.endDate, today) >= 0
+          : false;
+        const diffDaysStart = differenceInCalendarDays(item.date, today);
+        const dateRangeText = item.endDate
+          ? `${format(item.date, 'd MMM', { locale: dateLocale })} - ${format(item.endDate, 'd MMM yyyy', { locale: dateLocale })}`
+          : format(item.date, 'd MMMM yyyy', { locale: dateLocale });
+        return { kind: 'school' as const, item, isOngoing, diffDaysStart, dateRangeText };
+      }
+
+      const exception = exceptionsMap.get(item.dateStr);
+      const rawShiftDay =
+        activePatternObj && currentPattern
+          ? getShiftForDate(item.date, currentPattern as any, activePatternObj.startDate)
+          : null;
+      const shiftDay = resolveShiftDayWithTypes(rawShiftDay, shiftTypesMap);
+
+      const isVacation = exception?.type === 'VACATION';
+      const shiftLabel = isVacation ? customVacationName : exception?.name || shiftDay?.name;
+      const shiftColor = isVacation ? customVacationColor : exception?.color || shiftDay?.color;
+      const shiftIconName = isVacation ? customVacationIcon : shiftDay?.icon;
+      const isRest =
+        isVacation || exception?.type === 'SICK' || shiftDay?.type === 'REST';
+
+      const diffDays = differenceInCalendarDays(item.date, today);
+      const isTodayItem = diffDays === 0;
+      const isReligious = item.type === 'religious';
+      const isCommemoration = item.type === 'commemoration' || item.type === 'special';
+      const accentGradient = item.isOfficial
+        ? isReligious
+          ? 'from-emerald-500 to-teal-600'
+          : 'from-rose-500 to-rose-600'
+        : isCommemoration
+          ? 'from-purple-500 to-indigo-600'
+          : 'from-slate-400 to-slate-500';
+
+      return {
+        kind: 'day' as const,
+        item,
+        shiftLabel,
+        shiftColor,
+        shiftIconName,
+        isRest,
+        diffDays,
+        isTodayItem,
+        isReligious,
+        accentGradient,
+        monthShort: format(item.date, 'MMM', { locale: dateLocale }),
+        dayNumber: item.date.getDate(),
+        fullDateLabel: format(item.date, 'd MMMM, EEE', { locale: dateLocale }),
+      };
+    });
+  }, [
+    filteredHolidays,
+    today,
+    dateLocale,
+    exceptionsMap,
+    activePatternObj,
+    currentPattern,
+    shiftTypesMap,
+    customVacationName,
+    customVacationColor,
+    customVacationIcon,
+  ]);
+
   const handleSelectHoliday = (item: YearHolidayItem) => {
     hapticTap();
     const relatedDates = getRelatedHolidayDates(item, selectedYear);
@@ -281,7 +363,7 @@ export const HolidaysPage: React.FC = () => {
             <CalendarHeart className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
           <div>
-            <h1 className="text-lg sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2">
+            <h1 className="text-lg sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight flex flex-wrap items-center gap-2">
               <span>Resmi Tatiller & Özel Günler</span>
               <span className="text-xs px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 font-black">
                 {selectedYear}
@@ -423,16 +505,12 @@ export const HolidaysPage: React.FC = () => {
 
       {/* Holidays & School Breaks List */}
       <div className="space-y-1.5 sm:space-y-2">
-        {filteredHolidays.map((item) => {
-          const isSchoolRange = Boolean(item.isRange || item.type === 'school');
+        {enrichedHolidays.map((vm) => {
+          const { item } = vm;
 
           // School Holiday Period Card Render
-          if (isSchoolRange) {
-            const isOngoing = item.endDate
-              ? differenceInCalendarDays(today, item.date) >= 0 &&
-                differenceInCalendarDays(item.endDate, today) >= 0
-              : false;
-            const diffDaysStart = differenceInCalendarDays(item.date, today);
+          if (vm.kind === 'school') {
+            const { isOngoing, diffDaysStart, dateRangeText } = vm;
 
             return (
               <button
@@ -482,15 +560,11 @@ export const HolidaysPage: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                      <span>
-                        {item.endDate
-                          ? `${format(item.date, 'd MMM', { locale: dateLocale })} - ${format(item.endDate, 'd MMM yyyy', { locale: dateLocale })}`
-                          : format(item.date, 'd MMMM yyyy', { locale: dateLocale })}
-                      </span>
+                      <span>{dateRangeText}</span>
                       <span className="text-slate-300 dark:text-slate-600">•</span>
                       {isOngoing ? (
                         <span className="text-emerald-600 dark:text-emerald-400 font-black flex items-center gap-1 shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 ring-[3px] ring-emerald-500/25" />
                           Tatil Sürüyor
                         </span>
                       ) : diffDaysStart > 0 ? (
@@ -519,47 +593,19 @@ export const HolidaysPage: React.FC = () => {
           }
 
           // Single Day Holiday Card Render
-          const exception = exceptionsMap.get(item.dateStr);
-          const rawShiftDay =
-            activePatternObj && currentPattern
-              ? getShiftForDate(
-                  item.date,
-                  currentPattern as any,
-                  activePatternObj.startDate
-                )
-              : null;
-          const shiftDay = resolveShiftDayWithTypes(rawShiftDay, shiftTypesMap);
-
-          const isVacation = exception?.type === 'VACATION';
-          const shiftLabel = isVacation
-            ? customVacationName
-            : exception?.name || shiftDay?.name;
-          const shiftColor = isVacation
-            ? customVacationColor
-            : exception?.color || shiftDay?.color;
-          const shiftIconName = isVacation
-            ? customVacationIcon
-            : shiftDay?.icon;
-          const isRest =
-            isVacation ||
-            exception?.type === 'SICK' ||
-            shiftDay?.type === 'REST';
-
-          const diffDays = differenceInCalendarDays(item.date, today);
-          const isTodayItem = diffDays === 0;
-
-          // Color themes by holiday type
-          const isReligious = item.type === 'religious';
-          const isCommemoration =
-            item.type === 'commemoration' || item.type === 'special';
-
-          const accentGradient = item.isOfficial
-            ? isReligious
-              ? 'from-emerald-500 to-teal-600'
-              : 'from-rose-500 to-rose-600'
-            : isCommemoration
-              ? 'from-purple-500 to-indigo-600'
-              : 'from-slate-400 to-slate-500';
+          const {
+            shiftLabel,
+            shiftColor,
+            shiftIconName,
+            isRest,
+            diffDays,
+            isTodayItem,
+            isReligious,
+            accentGradient,
+            monthShort,
+            dayNumber,
+            fullDateLabel,
+          } = vm;
 
           return (
             <button
@@ -594,10 +640,10 @@ export const HolidaysPage: React.FC = () => {
                   }`}
                 >
                   <span className="text-[9.5px] font-black uppercase tracking-wider leading-none">
-                    {format(item.date, 'MMM', { locale: dateLocale })}
+                    {monthShort}
                   </span>
                   <span className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100 leading-none mt-0.5">
-                    {format(item.date, 'd')}
+                    {dayNumber}
                   </span>
                 </div>
 
@@ -631,15 +677,11 @@ export const HolidaysPage: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                    <span>
-                      {format(item.date, 'd MMMM, EEE', {
-                        locale: dateLocale,
-                      })}
-                    </span>
+                    <span>{fullDateLabel}</span>
                     <span className="text-slate-300 dark:text-slate-600">•</span>
                     {isTodayItem ? (
                       <span className="text-emerald-600 dark:text-emerald-400 font-black flex items-center gap-1 shrink-0">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 ring-[3px] ring-emerald-500/25" />
                         Bugün
                       </span>
                     ) : diffDays > 0 ? (

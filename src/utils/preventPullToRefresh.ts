@@ -1,3 +1,5 @@
+import { isNativeApp } from './platform';
+
 /**
  * Prevents mobile browsers (Chrome on Android, Safari on iOS, etc.) from triggering
  * native pull-to-refresh when dragging down from the top of the viewport or scroll containers,
@@ -5,6 +7,18 @@
  */
 export function initPreventPullToRefresh(): void {
   if (typeof window === 'undefined') return;
+
+  const isAppleWeb =
+    typeof navigator !== 'undefined' &&
+    (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+  if (
+    isNativeApp() ||
+    (!isAppleWeb && typeof CSS !== 'undefined' && CSS.supports?.('overscroll-behavior-y', 'none'))
+  ) {
+    return;
+  }
 
   let touchStartY = 0;
   let touchStartX = 0;
@@ -36,14 +50,9 @@ export function initPreventPullToRefresh(): void {
         let canScrollUp = false;
 
         // Traverse upwards to check if any ancestor scrollable element has scroll room above
+        // Fast check using scrollTop > 0 directly avoids expensive window.getComputedStyle layout thrashing
         while (target && target !== document.body && target !== document.documentElement) {
-          const style = window.getComputedStyle(target);
-          const overflowY = style.overflowY;
-          const isScrollable =
-            (overflowY === 'auto' || overflowY === 'scroll') &&
-            target.scrollHeight > target.clientHeight;
-
-          if (isScrollable && target.scrollTop > 0) {
+          if (target.scrollTop > 0 && target.scrollHeight > target.clientHeight) {
             canScrollUp = true;
             break;
           }

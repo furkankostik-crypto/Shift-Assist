@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X,
@@ -22,11 +22,14 @@ import {
   getRuntimeEnvironment,
 } from '../utils/version';
 import { hapticTap } from '../utils/haptics';
+import { useModalKeyboard } from '../utils/backButton';
+import { isNativeAndroid } from '../utils/platform';
 
-export const VersionUpdateModal: React.FC = () => {
-  const isOpen = useAppStore((state) => state.isUpdateModalOpen);
-  const setIsOpen = useAppStore((state) => state.setIsUpdateModalOpen);
+interface VersionUpdateModalContentProps {
+  onClose: () => void;
+}
 
+const VersionUpdateModalContent: React.FC<VersionUpdateModalContentProps> = ({ onClose }) => {
   const {
     status,
     currentVersion,
@@ -40,23 +43,15 @@ export const VersionUpdateModal: React.FC = () => {
 
   const env = getRuntimeEnvironment();
 
-  // Close on Escape key
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        setIsOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, setIsOpen]);
+  // Close on Escape key or hardware back button
+  useModalKeyboard(true, onClose);
 
   // When opened, if never checked or idle, auto trigger check once
   useEffect(() => {
-    if (isOpen && status === 'idle') {
+    if (status === 'idle') {
       checkForUpdates(false);
     }
-  }, [isOpen, status, checkForUpdates]);
+  }, [status, checkForUpdates]);
 
   const handleManualCheck = () => {
     hapticTap();
@@ -69,80 +64,78 @@ export const VersionUpdateModal: React.FC = () => {
   };
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={() => setIsOpen(false)}
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm"
-            aria-hidden="true"
-          />
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-3 sm:px-4 pt-[calc(0.75rem+var(--sat))] pb-[calc(0.75rem+var(--sab))] overflow-y-auto">
+      {/* Backdrop */}
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.2 }}
+        onClick={onClose}
+        className="fixed inset-0 bg-slate-950/65 dark:bg-black/75 backdrop-blur-sm"
+        aria-hidden="true"
+      />
 
-          {/* Modal Card */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.94, y: 16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.94, y: 16 }}
-            transition={{ type: 'spring', damping: 26, stiffness: 350 }}
-            className="relative w-full max-w-md bg-card dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800/90 rounded-3xl shadow-2xl overflow-hidden z-10 my-auto"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="version-modal-title"
+      {/* Modal Card */}
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 16 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.94, y: 16 }}
+        transition={{ type: 'spring', damping: 26, stiffness: 350 }}
+        className="relative w-full max-w-md bg-card dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700/85 dark:ring-1 dark:ring-white/8 rounded-3xl shadow-2xl overflow-hidden z-10 my-auto"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="version-modal-title"
+      >
+        {/* Modal Header */}
+        <div className="p-4 sm:p-5 pb-3 flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80">
+          <div className="flex items-center space-x-2.5 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-primary-600 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-primary-500/25">
+              <RefreshCw className={`w-5 h-5 ${status === 'checking' ? 'animate-spin' : ''}`} />
+            </div>
+            <div className="min-w-0">
+              <h2 id="version-modal-title" className="text-base font-black text-slate-900 dark:text-slate-100 truncate">
+                {APP_NAME} Güncelleme
+              </h2>
+              <p className="text-[11px] font-bold text-slate-400 dark:text-slate-500 truncate">
+                Sürüm Yönetimi ve Durum Merkezi
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="Kapat"
           >
-            {/* Modal Header */}
-            <div className="p-4 sm:p-5 pb-3 flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80">
-              <div className="flex items-center space-x-2.5 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-primary-600 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-primary-500/25">
-                  <RefreshCw className={`w-5 h-5 ${status === 'checking' ? 'animate-spin' : ''}`} />
-                </div>
-                <div className="min-w-0">
-                  <h2 id="version-modal-title" className="text-base font-black text-slate-900 dark:text-slate-100 truncate">
-                    {APP_NAME} Güncelleme
-                  </h2>
-                  <p className="text-[11px] font-bold text-slate-400 dark:text-slate-500 truncate">
-                    Sürüm Yönetimi ve Durum Merkezi
-                  </p>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Modal Body */}
+        <div className="p-4 sm:p-5 space-y-4 max-h-[calc(85dvh-6rem)] overflow-y-auto">
+          {/* Dynamic Status Banner */}
+          {status === 'checking' && (
+            <div className="p-3.5 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-800 dark:text-blue-300 flex items-center space-x-3">
+              <div className="w-8 h-8 rounded-xl bg-blue-500 text-white flex items-center justify-center shrink-0">
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-black">Güncellemeler Denetleniyor...</div>
+                <div className="text-[10px] text-blue-600/80 dark:text-blue-300/80 mt-0.5">
+                  Sunucu ve çevrimdışı önbellekler kontrol ediliyor.
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
-                aria-label="Kapat"
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
+          )}
 
-            {/* Modal Body */}
-            <div className="p-4 sm:p-5 space-y-4 max-h-[calc(85dvh-6rem)] overflow-y-auto">
-              {/* Dynamic Status Banner */}
-              {status === 'checking' && (
-                <div className="p-3.5 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-800 dark:text-blue-300 flex items-center space-x-3">
-                  <div className="w-8 h-8 rounded-xl bg-blue-500 text-white flex items-center justify-center shrink-0 animate-spin">
-                    <RefreshCw className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-black">Güncellemeler Denetleniyor...</div>
-                    <div className="text-[10px] text-blue-600/80 dark:text-blue-300/80 mt-0.5">
-                      Sunucu ve çevrimdışı önbellekler kontrol ediliyor.
-                    </div>
-                  </div>
+          {status === 'update-available' && (
+            <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-500/15 via-primary-500/15 to-emerald-500/15 border-2 border-amber-500/40 text-slate-900 dark:text-white space-y-3 shadow-md shadow-amber-500/10">
+              <div className="flex items-center space-x-2.5">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-500 to-primary-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <ArrowUpCircle className="w-5 h-5" />
                 </div>
-              )}
-
-              {status === 'update-available' && (
-                <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-500/15 via-primary-500/15 to-emerald-500/15 border-2 border-amber-500/40 text-slate-900 dark:text-white space-y-3 shadow-md shadow-amber-500/10">
-                  <div className="flex items-center space-x-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-500 to-primary-600 text-white flex items-center justify-center shrink-0 shadow-sm animate-pulse">
-                      <ArrowUpCircle className="w-5 h-5" />
-                    </div>
                     <div>
                       <div className="text-xs font-black flex items-center space-x-1.5 text-amber-800 dark:text-amber-300">
                         <span>Yeni Sürüm Yayında!</span>
@@ -162,7 +155,7 @@ export const VersionUpdateModal: React.FC = () => {
                     className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-600 via-primary-600 to-indigo-600 hover:opacity-95 active:scale-[0.98] text-white font-black text-xs flex items-center justify-center space-x-2 shadow-lg shadow-primary-500/25 transition-all cursor-pointer"
                   >
                     <Sparkles className="w-4 h-4 text-amber-200" />
-                    <span>Şimdi Güncelle ve Yeniden Başlat</span>
+                    <span>{isNativeAndroid() ? 'Yeni APK Sürümünü İndir' : 'Şimdi Güncelle ve Yeniden Başlat'}</span>
                   </button>
                 </div>
               )}
@@ -280,7 +273,7 @@ export const VersionUpdateModal: React.FC = () => {
             <div className="p-4 sm:p-5 pt-3 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-800/30 flex items-center justify-between gap-2.5">
               <button
                 type="button"
-                onClick={() => setIsOpen(false)}
+                onClick={onClose}
                 className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-xs transition-colors cursor-pointer"
               >
                 Kapat
@@ -298,7 +291,17 @@ export const VersionUpdateModal: React.FC = () => {
             </div>
           </motion.div>
         </div>
-      )}
+  );
+};
+
+export const VersionUpdateModal: React.FC = () => {
+  const isOpen = useAppStore((state) => state.isUpdateModalOpen);
+  const setIsOpen = useAppStore((state) => state.setIsUpdateModalOpen);
+  const handleClose = useCallback(() => setIsOpen(false), [setIsOpen]);
+
+  return (
+    <AnimatePresence>
+      {isOpen && <VersionUpdateModalContent key="version-update-modal" onClose={handleClose} />}
     </AnimatePresence>
   );
 };

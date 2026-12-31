@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { X, Check, Clock, Briefcase, Coffee, Sparkles, Lock } from 'lucide-react';
 import { db, type ShiftType, getFixedShiftInfo } from '../db/db';
 import { triggerAutoSync } from '../services/syncService';
+import { useAppStore } from '../store/useAppStore';
+import { useModalKeyboard } from '../utils/backButton';
 import {
   SHIFT_ICONS,
   ShiftIcon,
@@ -40,6 +42,8 @@ export const ShiftTypeModal = ({ shiftType, onClose }: ShiftTypeModalProps) => {
   const isFixedWorkShift = fixedInfo?.fixedType === 'WORK';
   const isDefaultWorkShift = isFixedWorkShift;
   const isEn = i18n.language?.startsWith('en');
+
+  useModalKeyboard(true, onClose);
 
   const [name, setName] = useState(shiftType?.name || '');
   const [type, setType] = useState<'WORK' | 'REST'>(
@@ -95,7 +99,9 @@ export const ShiftTypeModal = ({ shiftType, onClose }: ShiftTypeModalProps) => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      alert(isEn ? 'Please provide a shift name.' : 'Lütfen vardiya tipine bir isim verin.');
+      useAppStore.getState().showGlobalToast(
+        isEn ? 'Please provide a shift name.' : 'Lütfen vardiya tipine bir isim verin.'
+      );
       return;
     }
 
@@ -147,8 +153,16 @@ export const ShiftTypeModal = ({ shiftType, onClose }: ShiftTypeModalProps) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm pt-[calc(var(--sat)+1rem)] pb-[calc(var(--sab)+1rem)] px-4 animate-in fade-in duration-200 overflow-y-auto">
-      <div className="bg-card w-full max-w-lg rounded-3xl p-5 sm:p-6 shadow-2xl border border-slate-100 dark:border-slate-800 animate-in zoom-in-95 duration-200 max-h-[calc(100dvh-var(--sat)-var(--sab)-2rem)] overflow-y-auto my-auto">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 dark:bg-black/75 backdrop-blur-sm pt-[calc(var(--sat)+1rem)] pb-[calc(var(--sab)+1rem)] px-4 animate-in fade-in duration-200 overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-card w-full max-w-lg rounded-3xl p-5 sm:p-6 shadow-2xl border border-slate-100 dark:border-slate-700/85 dark:ring-1 dark:ring-white/8 animate-in zoom-in-95 duration-200 max-h-[calc(100dvh-var(--sat)-var(--sab)-2rem)] overflow-y-auto my-auto"
+      >
         {/* Modal Header */}
         <div className="flex items-center justify-between mb-4">
           <div>
@@ -337,12 +351,12 @@ export const ShiftTypeModal = ({ shiftType, onClose }: ShiftTypeModalProps) => {
 
           {/* Icon Selector (Simge Seçimi) */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="block text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+              <label className="block text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300 shrink-0">
                 {t('select_icon')}
               </label>
               {/* Category Filter Pills */}
-              <div className="flex items-center space-x-1 text-[11px]">
+              <div className="flex items-center space-x-1 text-[11px] overflow-x-auto no-scrollbar pb-0.5 max-w-full">
                 {(
                   [
                     { id: 'all', label: t('icon_category_all') },
@@ -356,7 +370,7 @@ export const ShiftTypeModal = ({ shiftType, onClose }: ShiftTypeModalProps) => {
                     key={cat.id}
                     type="button"
                     onClick={() => setIconCategory(cat.id)}
-                    className={`px-2 py-0.5 rounded-lg font-bold transition-all cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-lg font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                       iconCategory === cat.id
                         ? 'bg-primary-600 text-white shadow-2xs'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -412,7 +426,7 @@ export const ShiftTypeModal = ({ shiftType, onClose }: ShiftTypeModalProps) => {
                   }`}
                   style={{ backgroundColor: c }}
                 >
-                  {color === c && <Check className="w-4 h-4 text-white drop-shadow-md" />}
+                  {color === c && <Check className="w-4 h-4 text-white" />}
                 </button>
               ))}
 
@@ -431,7 +445,7 @@ export const ShiftTypeModal = ({ shiftType, onClose }: ShiftTypeModalProps) => {
                   }}
                 >
                   {!PRESET_COLORS.includes(color) ? (
-                    <Check className="w-4 h-4 text-white drop-shadow-md" />
+                    <Check className="w-4 h-4 text-white" />
                   ) : (
                     '+'
                   )}

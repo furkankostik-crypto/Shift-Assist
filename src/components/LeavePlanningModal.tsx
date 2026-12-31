@@ -24,6 +24,7 @@ import { useNavigate } from 'react-router-dom';
 import { db, type ShiftPattern, type ShiftException, type ShiftType } from '../db/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useAppStore } from '../store/useAppStore';
+import { useShallow } from 'zustand/react/shallow';
 import {
   generateLeaveOpportunities,
   calculateCustomLeavePlan,
@@ -36,11 +37,13 @@ import {
 } from '../utils/leavePlanner';
 import { formatToFullDateFast } from '../utils/holidays';
 import { ShiftRangeCalendar } from './ShiftRangeCalendar';
+import { useModalKeyboard } from '../utils/backButton';
 
 export type WizardStep = 'METHOD' | 'PERIOD_SELECT' | 'OPPORTUNITIES' | 'MANUAL_CALENDAR';
 export type OpportunityShiftFilter = 'ALL' | 'SINGLE' | 'DOUBLE' | 'BRIDGES' | 'BEST';
 
 const EMPTY_EXCEPTIONS: ShiftException[] = [];
+const EMPTY_SHIFT_TYPES: ShiftType[] = [];
 const EMPTY_MONTHS: { monthIndex: number; name: string }[] = [];
 
 const PERIOD_MONTHS: Record<LeavePeriod, { monthIndex: number; name: string }[]> = {
@@ -302,28 +305,55 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
     setLeavePlanningExpandedCardId,
     setLeavePlanningCustomRange,
     showGlobalToast,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      setSelectedDate: s.setSelectedDate,
+      setLeavePreview: s.setLeavePreview,
+      isLeavePlanningOpen: s.isLeavePlanningOpen,
+      isLeavePlanningMinimized: s.isLeavePlanningMinimized,
+      leavePlanningYear: s.leavePlanningYear,
+      leavePlanningStep: s.leavePlanningStep,
+      leavePlanningPeriod: s.leavePlanningPeriod,
+      leavePlanningMonth: s.leavePlanningMonth,
+      leavePlanningShift: s.leavePlanningShift,
+      leavePlanningExpandedCardId: s.leavePlanningExpandedCardId,
+      leavePlanningCustomStart: s.leavePlanningCustomStart,
+      leavePlanningCustomEnd: s.leavePlanningCustomEnd,
+      closeLeavePlanning: s.closeLeavePlanning,
+      minimizeLeavePlanning: s.minimizeLeavePlanning,
+      setLeavePlanningYear: s.setLeavePlanningYear,
+      setLeavePlanningStep: s.setLeavePlanningStep,
+      setLeavePlanningPeriod: s.setLeavePlanningPeriod,
+      setLeavePlanningMonth: s.setLeavePlanningMonth,
+      setLeavePlanningShift: s.setLeavePlanningShift,
+      setLeavePlanningExpandedCardId: s.setLeavePlanningExpandedCardId,
+      setLeavePlanningCustomRange: s.setLeavePlanningCustomRange,
+      showGlobalToast: s.showGlobalToast,
+    }))
+  );
 
-  // Self-contained live query if props are not provided
+  // Self-contained live query targeting only the active pattern (and missing props)
+  const needsPattern = !props.currentPattern || !props.patternStartDate;
+  const needsExceptions = props.exceptions === undefined;
+  const needsShiftTypes = props.shiftTypes === undefined;
   const dbData = useLiveQuery(async () => {
-    const [patterns, activePatterns, exceptions, shiftTypes] = await Promise.all([
-      db.patterns.toArray(),
-      db.activePatterns.toArray(),
-      db.exceptions.toArray(),
-      db.shiftTypes.toArray(),
+    const [activePatterns, exceptions, shiftTypes] = await Promise.all([
+      needsPattern ? db.activePatterns.toArray() : Promise.resolve(undefined),
+      needsExceptions ? db.exceptions.toArray() : Promise.resolve(undefined),
+      needsShiftTypes ? db.shiftTypes.toArray() : Promise.resolve(undefined),
     ]);
-    return { patterns, activePatterns, exceptions, shiftTypes };
-  }, []);
+    const activePatternObj = activePatterns?.[0];
+    const currentPattern =
+      needsPattern && activePatternObj?.patternId
+        ? await db.patterns.get(activePatternObj.patternId)
+        : undefined;
+    return { currentPattern, activePatternObj, exceptions, shiftTypes };
+  }, [needsPattern, needsExceptions, needsShiftTypes]);
 
-  const patterns = dbData?.patterns;
-  const activePatterns = dbData?.activePatterns;
-  const activePatternObj = activePatterns?.[0];
-  const currentPattern =
-    props.currentPattern ||
-    patterns?.find((p) => p.id === activePatternObj?.patternId);
-  const patternStartDate = props.patternStartDate || activePatternObj?.startDate;
+  const currentPattern = props.currentPattern || dbData?.currentPattern;
+  const patternStartDate = props.patternStartDate || dbData?.activePatternObj?.startDate;
   const exceptions = props.exceptions || dbData?.exceptions || EMPTY_EXCEPTIONS;
-  const shiftTypes = props.shiftTypes || dbData?.shiftTypes || [];
+  const shiftTypes = props.shiftTypes || dbData?.shiftTypes || EMPTY_SHIFT_TYPES;
 
   // Effective state variables bound to useAppStore
   const selectedYear = props.selectedYear ?? leavePlanningYear;
@@ -372,16 +402,21 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
     minimizeLeavePlanning();
   };
 
-  // Generate smart opportunities for the year
+  const isModalOpen = (props.isOpen ?? isLeavePlanningOpen) && !isLeavePlanningMinimized;
+
+  useModalKeyboard(isModalOpen, handleClose);
+
+  // Generate smart opportunities only during the steps that display them
+  const needsOpportunities = isModalOpen && (step === 'PERIOD_SELECT' || step === 'OPPORTUNITIES');
   const allOpportunities = useMemo(() => {
-    if (!currentPattern || !patternStartDate) return [];
+    if (!needsOpportunities || !currentPattern || !patternStartDate) return [];
     return generateLeaveOpportunities(
       currentPattern,
       patternStartDate,
       selectedYear,
-      exceptions
+      EMPTY_EXCEPTIONS
     );
-  }, [currentPattern, patternStartDate, selectedYear, exceptions]);
+  }, [needsOpportunities, currentPattern, patternStartDate, selectedYear]);
 
   // Filter opportunities for selected period
   const periodOpportunities = useMemo(() => {
@@ -646,12 +681,15 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
     }
   };
 
-  const isModalOpen = (props.isOpen ?? isLeavePlanningOpen) && !isLeavePlanningMinimized;
   if (!isModalOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center pt-[calc(var(--sat)+0.75rem)] pb-[calc(var(--sab)+0.75rem)] px-2.5 sm:px-4 overflow-y-auto animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-slate-950 w-full max-w-2xl rounded-3xl border-2 border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-var(--sat)-var(--sab)-1.5rem)] my-auto">
+    <div className="fixed inset-0 z-50 bg-slate-950/70 dark:bg-black/80 flex items-center justify-center pt-[calc(var(--sat)+0.75rem)] pb-[calc(var(--sab)+0.75rem)] px-2.5 sm:px-4 overflow-y-auto animate-in fade-in duration-200">
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="bg-white dark:bg-slate-950 w-full max-w-2xl rounded-3xl border-2 border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-var(--sat)-var(--sab)-1.5rem)] my-auto"
+      >
         {/* Modal Header */}
         <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b-2 border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center space-x-2">
@@ -1207,16 +1245,14 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
                           </div>
                         </div>
 
-                        {/* Detailed Drawer with Smooth Framer Motion Animation (Expanded State) */}
-                        <AnimatePresence>
-                          {isExpanded && (
-                            <motion.div
-                              initial={{ opacity: 0, height: 0 }}
-                              animate={{ opacity: 1, height: 'auto' }}
-                              exit={{ opacity: 0, height: 0 }}
-                              transition={{ duration: 0.22, ease: 'easeInOut' }}
-                              className="overflow-hidden"
-                            >
+                        {/* Detailed Drawer using CSS grid-rows transition (Expanded State) */}
+                        <div
+                          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-in-out ${
+                            isExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                          }`}
+                        >
+                          <div className="overflow-hidden">
+                            {isExpanded && (
                               <div className="p-3.5 sm:p-4.5 border-t border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-3.5">
                                 {/* 1. Stat Summary Cards */}
                                 <div className="grid grid-cols-3 gap-2 sm:gap-2.5 text-center">
@@ -1311,7 +1347,7 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
                                   <button
                                     type="button"
                                     onClick={() => handleShowOpportunityOnCalendar(opp)}
-                                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 text-xs font-black flex items-center justify-center space-x-2 transition-all shadow-2xs active:scale-98 cursor-pointer"
+                                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 text-xs font-black flex items-center justify-center space-x-2 transition-all shadow-2xs active:scale-98 cursor-pointer"
                                   >
                                     <CalendarDays className="w-4 h-4 text-primary-500" />
                                     <span>Takvimde Önizle</span>
@@ -1327,9 +1363,9 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
                                   </button>
                                 </div>
                               </div>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     );
                   })
@@ -1482,14 +1518,14 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
         {/* STICKY BOTTOM ACTION BAR (ONLY IN MANUAL_CALENDAR STEP) */}
         {/* ========================================================================= */}
         {step === 'MANUAL_CALENDAR' && (
-          <div className="shrink-0 border-t-2 border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3.5 py-3 sm:px-5 sm:py-3.5 shadow-2xl z-20">
+          <div className="shrink-0 border-t-2 border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-3 sm:px-5 sm:py-3.5 shadow-[0_-8px_24px_-6px_rgba(15,23,42,0.12)] dark:shadow-[0_-8px_24px_-6px_rgba(0,0,0,0.5)] z-20">
             {customAnalysis ? (
               customAnalysis.hasBoundaryAdjustment || customAnalysis.warningMessage ? (
                 // STATE A: Invalid Boundary / Auto-Fix State
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
                   <div className="flex items-center space-x-2.5 min-w-0">
                     <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 border border-amber-500/30">
-                      <AlertTriangle className="w-4 h-4 animate-pulse" />
+                      <AlertTriangle className="w-4 h-4" />
                     </div>
                     <div className="min-w-0 text-left">
                       <div className="flex items-center space-x-1.5 font-black text-xs text-amber-900 dark:text-amber-200 truncate">
@@ -1597,7 +1633,7 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
               // STATE C: User selected Start Date, now picking End Date
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 text-xs">
                 <div className="flex items-center space-x-2 min-w-0">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping shrink-0" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 ring-4 ring-amber-500/25 shrink-0" />
                   {isManualStartInvalid ? (
                     <div className="text-left font-bold text-rose-600 dark:text-rose-400">
                       <span>

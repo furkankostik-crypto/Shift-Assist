@@ -1,15 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   APP_VERSION,
   compareVersions,
   formatLastCheckedTime,
   getRuntimeEnvironment,
+  triggerServiceWorkerUpdate,
   CURRENT_RELEASE_HIGHLIGHTS,
 } from '../version';
 
 describe('version utilities', () => {
   it('has valid APP_VERSION and highlights', () => {
-    expect(APP_VERSION).toBe('1.4.8');
+    expect(APP_VERSION).toBe('1.4.9');
     expect(CURRENT_RELEASE_HIGHLIGHTS.length).toBeGreaterThan(0);
   });
 
@@ -62,6 +63,28 @@ describe('version utilities', () => {
       expect(env).toHaveProperty('isStandalone');
       expect(env).toHaveProperty('platform');
       expect(typeof env.modeLabel).toBe('string');
+    });
+  });
+
+  describe('triggerServiceWorkerUpdate', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('returns true only when registration.waiting exists (not installing)', async () => {
+      const update = vi.fn().mockResolvedValue(undefined);
+      const getRegistration = vi.fn();
+
+      Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        value: { getRegistration },
+      });
+
+      getRegistration.mockResolvedValueOnce({ update, installing: {}, waiting: null });
+      expect(await triggerServiceWorkerUpdate()).toBe(false);
+
+      getRegistration.mockResolvedValueOnce({ update, installing: null, waiting: {} });
+      expect(await triggerServiceWorkerUpdate()).toBe(true);
     });
   });
 });

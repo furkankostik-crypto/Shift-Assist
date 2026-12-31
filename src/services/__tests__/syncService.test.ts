@@ -8,6 +8,9 @@ import {
   markLocalModified,
   getLocalLastModified,
   getIsRestoring,
+  LAST_SYNCED_UID_KEY,
+  clearLastSyncedUid,
+  onLocalDataChanged,
   type CloudUserData,
 } from '../syncService';
 import { db, ensureDefaultShiftTypes, type ShiftException, type ShiftPattern, type ShiftType } from '../../db/db';
@@ -30,8 +33,8 @@ vi.mock('firebase/firestore', () => ({
 }));
 
 vi.mock('../firebase', () => ({
-  firestore: { type: 'mock-firestore' },
-  auth: { currentUser: { uid: 'user-123', email: 'test@example.com' } },
+  getFirebaseFirestore: () => Promise.resolve({ type: 'mock-firestore' }),
+  getFirebaseAuth: () => Promise.resolve({ currentUser: { uid: 'user-123', email: 'test@example.com' } }),
 }));
 
 describe('syncService - Bulletproof Cloud Synchronization', () => {
@@ -261,6 +264,119 @@ describe('syncService - Bulletproof Cloud Synchronization', () => {
       expect(mockSetDoc).toHaveBeenCalledTimes(1);
       const savedPayload = mockSetDoc.mock.calls[0][1] as CloudUserData;
       expect(savedPayload.exceptions.length).toBe(2);
+    });
+
+    it('should prefer cloud items on collision when preferCloud is true', () => {
+      const localEx: ShiftException[] = [
+        { id: 'e-local', date: '2026-06-01', type: 'OTHER', name: 'Yerel', color: '#111' },
+      ];
+      const cloudEx: ShiftException[] = [
+        { id: 'e-cloud', date: '2026-06-01', type: 'VACATION', name: 'Bulut', color: '#222' },
+      ];
+      expect(mergeExceptions(localEx, cloudEx, true)[0].name).toBe('Bulut');
+
+      const localPat: ShiftPattern[] = [{ id: 'p1', name: 'Yerel', cycleLength: 4, days: [] }];
+      const cloudPat: ShiftPattern[] = [{ id: 'p1', name: 'Bulut', cycleLength: 4, days: [] }];
+      expect(mergePatterns(localPat, cloudPat, true)[0].name).toBe('Bulut');
+
+      const localSt: ShiftType[] = [
+        { id: 'st-1', name: 'Yerel', startTime: '08:00', endTime: '16:00', type: 'WORK', color: '#111' },
+      ];
+      const cloudSt: ShiftType[] = [
+        { id: 'st-1', name: 'Bulut', startTime: '09:00', endTime: '17:00', type: 'WORK', color: '#222' },
+      ];
+      expect(mergeShiftTypes(localSt, cloudSt, true)[0].name).toBe('Bulut');
+    });
+
+    it('should deduplicate exceptions by date keeping the last entry during restore', async () => {
+      const listener = vi.fn();
+      const unsub = onLocalDataChanged(listener);
+      try {
+        const mockCloudData: CloudUserData = {
+          version: 1,
+          lastModified: '2026-09-10T12:00:00Z',
+          updatedAt: '2026-09-10T12:00:00Z',
+          shiftTypes: await db.shiftTypes.toArray(),
+          patterns: await db.patterns.toArray(),
+          activePatterns: [{ id: 'ap-1', patternId: 'pattern-d1', startDate: '2026-01-12' }],
+          exceptions: [
+            { id: 'ex-1', date: '2026-08-01', type: 'OTHER', name: 'Eski', color: '#111' },
+            { id: 'ex-2', date: '2026-08-01', type: 'VACATION', name: 'Yeni', color: '#f59e0b' },
+          ],
+          appSettings: {
+            theme: 'light',
+            calendarTheme: 'seamless',
+            shiftDisplayMode: 'both',
+            employmentStartDate: null,
+            annualLeaveEntitlement: 14,
+            hasCompletedSetup: true,
+          },
+        };
+
+        await restoreCloudDataToLocal(mockCloudData);
+        const exceptions = await db.exceptions.toArray();
+        expect(exceptions).toHaveLength(1);
+        expect(exceptions[0].name).toBe('Yeni');
+        expect(listener).toHaveBeenCalledTimes(1);
+      } finally {
+        unsub();
+      }
+    });
+
+    it('should persist deletions on same device after first sync instead of resurrecting zombies', async () => {
+      localStorage.setItem(LAST_SYNCED_UID_KEY, 'user-123');
+      useAppStore.setState({ hasCompletedSetup: true });
+      markLocalModified('2026-09-15T12:00:00Z');
+
+      // Local deleted one exception, leaving 1
+      await db.exceptions.add({
+        id: 'keep-1',
+        date: '2026-06-10',
+        type: 'VACATION',
+        name: 'Kalan İzin',
+        color: '#f59e0b',
+      });
+
+      const cloudData: CloudUserData = {
+        version: 1,
+        lastModified: '2026-09-12T10:00:00Z',
+        updatedAt: '2026-09-12T10:00:00Z',
+        shiftTypes: await db.shiftTypes.toArray(),
+        patterns: await db.patterns.toArray(),
+        activePatterns: [{ id: 'ap-1', patternId: 'pattern-a1', startDate: '2026-01-12' }],
+        exceptions: [
+          { id: 'keep-1', date: '2026-06-10', type: 'VACATION', name: 'Kalan İzin', color: '#f59e0b' },
+          { id: 'deleted-1', date: '2026-08-20', type: 'VACATION', name: 'Silinen İzin', color: '#f59e0b' },
+        ],
+        appSettings: {
+          theme: 'light',
+          calendarTheme: 'seamless',
+          shiftDisplayMode: 'both',
+          employmentStartDate: null,
+          annualLeaveEntitlement: 14,
+          hasCompletedSetup: true,
+        },
+      };
+
+      mockDocSnap.exists.mockReturnValue(true);
+      mockDocSnap.data.mockReturnValue(cloudData);
+
+      const res = await smartSync('user-123');
+      expect(res.status).toBe('uploaded');
+      expect(mockSetDoc).toHaveBeenCalledTimes(1);
+      const savedPayload = mockSetDoc.mock.calls[0][1] as CloudUserData;
+      expect(savedPayload.exceptions).toHaveLength(1);
+      expect(savedPayload.exceptions[0].id).toBe('keep-1');
+
+      // Equal timestamp on same device returns up_to_date
+      mockSetDoc.mockClear();
+      markLocalModified('2026-09-12T10:00:00Z');
+      const res2 = await smartSync('user-123');
+      expect(res2.status).toBe('up_to_date');
+      expect(mockSetDoc).not.toHaveBeenCalled();
+
+      clearLastSyncedUid();
+      expect(localStorage.getItem(LAST_SYNCED_UID_KEY)).toBeNull();
     });
   });
 });

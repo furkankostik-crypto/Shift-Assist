@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { OnboardingWizard } from '../OnboardingWizard';
 import { useAppStore } from '../../store/useAppStore';
 import i18n from '../../i18n';
@@ -30,12 +30,14 @@ describe('OnboardingWizard - Interactive Setup Flow', () => {
     const bTeam = screen.getByText('B Ekibi');
     fireEvent.click(bTeam);
 
-    // Should show sub teams B1, B2, B3, B4
+    // Should show sub teams B1..B6
     await waitFor(() => {
       expect(screen.getByText('B1')).toBeInTheDocument();
       expect(screen.getByText('B2')).toBeInTheDocument();
       expect(screen.getByText('B3')).toBeInTheDocument();
       expect(screen.getByText('B4')).toBeInTheDocument();
+      expect(screen.getByText('B5')).toBeInTheDocument();
+      expect(screen.getByText('B6')).toBeInTheDocument();
     });
   });
 
@@ -57,5 +59,33 @@ describe('OnboardingWizard - Interactive Setup Flow', () => {
     await waitFor(() => {
       expect(screen.getByText(/görünüm|tema|theme|appearance/i)).toBeInTheDocument();
     });
+  });
+
+  it('renders dialog semantics and theme option labels with light/dark contrast classes', async () => {
+    render(<OnboardingWizard />);
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: /devam et|continue/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Açık')).toHaveClass('text-slate-900', 'dark:text-slate-100');
+      expect(screen.getByText('Koyu')).toHaveClass('text-slate-900', 'dark:text-slate-100');
+      expect(screen.getByText('Sistem')).toHaveClass('text-slate-900', 'dark:text-slate-100');
+    });
+  });
+
+  it('closes via Escape only when setup is already completed', () => {
+    const { rerender } = render(<OnboardingWizard />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useAppStore.getState().isSetupModalOpen).toBe(true);
+
+    act(() => {
+      useAppStore.setState({ hasCompletedSetup: true, isSetupModalOpen: true });
+    });
+    rerender(<OnboardingWizard />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useAppStore.getState().isSetupModalOpen).toBe(false);
   });
 });

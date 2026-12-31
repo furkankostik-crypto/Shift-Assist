@@ -1,6 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   X,
   CheckCircle2,
@@ -20,6 +21,7 @@ import {
 } from '../utils/calendarThemes';
 
 import { ShiftTypesTab } from './ShiftTypesTab';
+import { useModalKeyboard } from '../utils/backButton';
 
 interface CalendarThemeModalProps {
   isOpen: boolean;
@@ -52,9 +54,18 @@ export const CalendarThemeModal: React.FC<CalendarThemeModalProps> = ({
     setCalendarTheme,
     shiftDisplayMode,
     setShiftDisplayMode,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      calendarTheme: state.calendarTheme,
+      setCalendarTheme: state.setCalendarTheme,
+      shiftDisplayMode: state.shiftDisplayMode,
+      setShiftDisplayMode: state.setShiftDisplayMode,
+    }))
+  );
 
   const [activeTab, setActiveTab] = React.useState<'layout' | 'styles'>('layout');
+
+  useModalKeyboard(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -62,7 +73,7 @@ export const CalendarThemeModal: React.FC<CalendarThemeModalProps> = ({
   const activeModeDef = SHIFT_DISPLAY_MODES.find((m) => m.id === shiftDisplayMode) || SHIFT_DISPLAY_MODES[0];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 dark:bg-black/75 backdrop-blur-xs p-0 sm:p-4 overflow-y-auto">
       {/* Backdrop click */}
       <div
         className="fixed inset-0"
@@ -71,11 +82,14 @@ export const CalendarThemeModal: React.FC<CalendarThemeModalProps> = ({
       />
 
       <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('calendar_view_options', 'Takvim Görünümü')}
         initial={{ y: 30, opacity: 0, scale: 0.97 }}
         animate={{ y: 0, opacity: 1, scale: 1 }}
         exit={{ y: 30, opacity: 0, scale: 0.97 }}
         transition={{ type: 'spring', damping: 25, stiffness: 320 }}
-        className="relative bg-card w-full max-w-md sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200/80 dark:border-slate-800 flex flex-col z-10 overflow-hidden max-h-[calc(100dvh-var(--sat)-0.75rem)]"
+        className="relative bg-card w-full max-w-md sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200/80 dark:border-slate-700/85 dark:ring-1 dark:ring-white/8 flex flex-col z-10 overflow-hidden max-h-[calc(100dvh-var(--sat)-0.75rem)]"
       >
         {/* Mobile drag handle */}
         <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 sm:hidden" />
@@ -139,10 +153,7 @@ export const CalendarThemeModal: React.FC<CalendarThemeModalProps> = ({
           <div className="bg-slate-100/80 dark:bg-slate-900/70 rounded-2xl p-2.5 border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-1.5">
             <div className="flex items-center justify-between px-1">
               <div className="flex items-center gap-1.5">
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                </span>
+                <span className="w-2 h-2 rounded-full bg-emerald-500 ring-[3px] ring-emerald-500/25 shrink-0" />
                 <span className="text-[11px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
                   Canlı Önizleme
                 </span>
@@ -301,43 +312,52 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
         <div className="grid grid-cols-4 gap-0 border border-black/10 dark:border-white/10 rounded-lg overflow-hidden">
           {PREVIEW_DAYS.map((d, i) => {
             const IconComp = d.icon;
-            const hasHoliday = Boolean((d as any).holiday);
+            const holidayText = (d as any).holiday as string | undefined;
+            const hasHoliday = Boolean(holidayText);
             return (
               <div
                 key={i}
                 style={{ backgroundColor: d.color }}
-                className="p-1 sm:p-1.5 flex flex-col items-center justify-center h-12 border-r last:border-r-0 border-black/10 dark:border-white/10 text-white relative overflow-hidden"
+                className="p-1 sm:p-1.5 flex flex-col items-center justify-center h-13 border-r last:border-r-0 border-black/10 dark:border-white/10 text-white relative overflow-hidden"
               >
-                <div className="absolute top-1 left-1 right-1 flex justify-between items-center text-[10px] font-black">
+                <div className="absolute top-0.5 left-1 right-1 flex justify-between items-center text-[10px] font-black">
                   <span>{d.day}</span>
                   {hasHoliday ? (
-                    <span className="w-3.5 h-3.5 rounded-full bg-black/30 text-white flex items-center justify-center shadow-2xs ring-1 ring-white/40 shrink-0">
+                    <span className="w-3.5 h-3.5 rounded-full bg-black/35 text-white flex items-center justify-center shadow-2xs ring-1 ring-white/40 shrink-0">
                       <CalendarHeart className="w-2 h-2 text-white shrink-0" />
                     </span>
                   ) : null}
                 </div>
 
-                <div className="w-full text-center px-0.5 mt-2">
+                <div className={`w-full text-center px-0.5 ${hasHoliday ? 'mt-0.5' : 'mt-2'}`}>
                   {displayMode === 'both' && (
-                    <div className="font-black text-[8.5px] truncate w-full text-center drop-shadow-2xs leading-tight flex items-center justify-center gap-0.5">
+                    <div className="font-black text-[8.5px] truncate w-full text-center [text-shadow:0_1px_2px_rgba(0,0,0,0.28)] leading-tight flex items-center justify-center gap-0.5">
                       <IconComp className="w-2.5 h-2.5 shrink-0" />
                       <span className="truncate">{d.name}</span>
                     </div>
                   )}
                   {displayMode === 'text' && (
-                    <span className="font-black text-[9px] truncate w-full text-center drop-shadow-2xs leading-tight block">
+                    <span className="font-black text-[9px] truncate w-full text-center [text-shadow:0_1px_2px_rgba(0,0,0,0.28)] leading-tight block">
                       {d.name}
                     </span>
                   )}
                   {displayMode === 'icon' && (
                     <div className="flex items-center justify-center">
-                      <IconComp className="w-4 h-4 opacity-95 drop-shadow-xs" />
+                      <IconComp className="w-3.5 h-3.5" />
                     </div>
                   )}
                   {displayMode === 'none' && (
                     <div className="w-1.5 h-1.5 rounded-full bg-white/60 mx-auto" />
                   )}
                 </div>
+
+                {hasHoliday && (
+                  <div className="absolute bottom-0.5 left-0.5 right-0.5 flex justify-center pointer-events-none">
+                    <span className="px-1 py-[1px] rounded-xs bg-black/35 text-white ring-1 ring-white/25 font-extrabold text-[6.5px] leading-none truncate max-w-full">
+                      {holidayText}
+                    </span>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -350,7 +370,8 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
         <div className="grid grid-cols-4 gap-1.5 p-0.5">
           {PREVIEW_DAYS.map((d, i) => {
             const IconComp = d.icon;
-            const hasHoliday = Boolean((d as any).holiday);
+            const holidayText = (d as any).holiday as string | undefined;
+            const hasHoliday = Boolean(holidayText);
             return (
               <div
                 key={i}
@@ -358,9 +379,9 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
                   backgroundColor: `${d.color}20`,
                   borderColor: `${d.color}45`,
                 }}
-                className="p-1 sm:p-1.5 rounded-xl border flex flex-col items-center justify-center h-12 relative overflow-hidden shadow-2xs"
+                className="p-1 sm:p-1.5 rounded-xl border flex flex-col items-center justify-center h-13 relative overflow-hidden shadow-2xs"
               >
-                <div className="absolute top-1 left-1.5 right-1.5 flex justify-between items-center text-[10px] font-black text-slate-800 dark:text-slate-100">
+                <div className="absolute top-0.5 left-1.5 right-1.5 flex justify-between items-center text-[10px] font-black text-slate-800 dark:text-slate-100">
                   <span>{d.day}</span>
                   {hasHoliday ? (
                     <span className="w-3.5 h-3.5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-2xs shrink-0">
@@ -369,7 +390,7 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
                   ) : null}
                 </div>
 
-                <div className="w-full text-center px-0.5 mt-2">
+                <div className={`w-full text-center px-0.5 ${hasHoliday ? 'mt-0.5' : 'mt-2'}`}>
                   {displayMode === 'both' && (
                     <div
                       style={{ color: d.color }}
@@ -389,7 +410,7 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
                   )}
                   {displayMode === 'icon' && (
                     <div style={{ color: d.color }} className="flex items-center justify-center">
-                      <IconComp className="w-4 h-4" />
+                      <IconComp className="w-3.5 h-3.5" />
                     </div>
                   )}
                   {displayMode === 'none' && (
@@ -399,6 +420,14 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
                     />
                   )}
                 </div>
+
+                {hasHoliday && (
+                  <div className="absolute bottom-0.5 left-0.5 right-0.5 flex justify-center pointer-events-none">
+                    <span className="px-1 py-[1px] rounded-xs bg-rose-600/20 text-rose-600 dark:text-rose-400 border border-rose-600/40 font-extrabold text-[6.5px] leading-none truncate max-w-full">
+                      {holidayText}
+                    </span>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -411,13 +440,14 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
         <div className="grid grid-cols-4 gap-1.5 p-0.5">
           {PREVIEW_DAYS.map((d, i) => {
             const IconComp = d.icon;
-            const hasHoliday = Boolean((d as any).holiday);
+            const holidayText = (d as any).holiday as string | undefined;
+            const hasHoliday = Boolean(holidayText);
             return (
               <div
                 key={i}
-                className="p-1 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 flex flex-col items-center justify-center h-12 shadow-2xs relative"
+                className="p-1 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 flex flex-col items-center justify-center h-13 shadow-2xs relative overflow-hidden"
               >
-                <div className="absolute top-1 left-1.5 right-1.5 flex justify-between items-center text-[10px] font-black text-slate-800 dark:text-slate-200">
+                <div className="absolute top-0.5 left-1.5 right-1.5 flex justify-between items-center text-[10px] font-black text-slate-800 dark:text-slate-200">
                   <span>{d.day}</span>
                   {hasHoliday ? (
                     <span className="w-3.5 h-3.5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-2xs shrink-0">
@@ -428,7 +458,7 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
                   )}
                 </div>
 
-                <div className="w-full px-0.5 mt-2">
+                <div className={`w-full px-0.5 ${hasHoliday ? 'mt-0.5' : 'mt-2'}`}>
                   {displayMode === 'both' && (
                     <div
                       style={{ backgroundColor: d.color }}
@@ -461,6 +491,14 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
                     />
                   )}
                 </div>
+
+                {hasHoliday && (
+                  <div className="absolute bottom-0.5 left-0.5 right-0.5 flex justify-center pointer-events-none">
+                    <span className="px-1 py-[1px] rounded-xs bg-rose-600/20 text-rose-600 dark:text-rose-400 border border-rose-600/40 font-extrabold text-[6.5px] leading-none truncate max-w-full">
+                      {holidayText}
+                    </span>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -473,7 +511,8 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
         <div className="grid grid-cols-4 gap-1.5 p-0.5">
           {PREVIEW_DAYS.map((d, i) => {
             const IconComp = d.icon;
-            const hasHoliday = Boolean((d as any).holiday);
+            const holidayText = (d as any).holiday as string | undefined;
+            const hasHoliday = Boolean(holidayText);
             return (
               <div
                 key={i}
@@ -481,9 +520,9 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
                   borderColor: `${d.color}75`,
                   backgroundColor: `${d.color}14`,
                 }}
-                className="p-1 sm:p-1.5 rounded-xl border flex flex-col items-center justify-center h-12 shadow-2xs relative overflow-hidden"
+                className="p-1 sm:p-1.5 rounded-xl border flex flex-col items-center justify-center h-13 shadow-2xs relative overflow-hidden"
               >
-                <div className="absolute top-1 left-1.5 right-1.5 flex justify-between items-center text-[10px] font-black text-slate-900 dark:text-slate-100 z-10">
+                <div className="absolute top-0.5 left-1.5 right-1.5 flex justify-between items-center text-[10px] font-black text-slate-900 dark:text-slate-100 z-10">
                   <span>{d.day}</span>
                   {hasHoliday ? (
                     <span className="w-3.5 h-3.5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-2xs shrink-0">
@@ -500,7 +539,7 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
                   )}
                 </div>
 
-                <div className="w-full text-center px-0.5 mt-2 z-10">
+                <div className={`w-full text-center px-0.5 z-10 ${hasHoliday ? 'mt-0.5' : 'mt-2'}`}>
                   {displayMode === 'both' && (
                     <span
                       style={{ color: d.color }}
@@ -530,6 +569,14 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
                     />
                   )}
                 </div>
+
+                {hasHoliday && (
+                  <div className="absolute bottom-0.5 left-0.5 right-0.5 flex justify-center pointer-events-none z-10">
+                    <span className="px-1 py-[1px] rounded-xs bg-rose-600/20 text-rose-600 dark:text-rose-400 border border-rose-600/40 font-extrabold text-[6.5px] leading-none truncate max-w-full">
+                      {holidayText}
+                    </span>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -542,18 +589,19 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
         <div className="grid grid-cols-4 gap-1 p-0.5">
           {PREVIEW_DAYS.map((d, i) => {
             const IconComp = d.icon;
-            const hasHoliday = Boolean((d as any).holiday);
+            const holidayText = (d as any).holiday as string | undefined;
+            const hasHoliday = Boolean(holidayText);
             return (
               <div
                 key={i}
-                className="p-1 rounded-lg bg-card border border-slate-200/80 dark:border-slate-800 flex flex-col justify-center h-12 shadow-2xs relative pl-2 overflow-hidden"
+                className="p-1 rounded-lg bg-card border border-slate-200/80 dark:border-slate-800 flex flex-col justify-center h-13 shadow-2xs relative pl-2 overflow-hidden"
               >
                 {/* Colored Left Accent Bar */}
                 <div
                   className="absolute left-0 top-0 bottom-0 w-1 rounded-l-sm"
                   style={{ backgroundColor: d.color }}
                 />
-                <div className="absolute top-1 left-2 right-1.5 flex justify-between items-center text-[10px] font-black text-slate-800 dark:text-slate-200">
+                <div className="absolute top-0.5 left-2 right-1.5 flex justify-between items-center text-[10px] font-black text-slate-800 dark:text-slate-200">
                   <span>{d.day}</span>
                   {hasHoliday ? (
                     <span className="w-3 h-3 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-2xs shrink-0">
@@ -564,7 +612,7 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
                   ) : null}
                 </div>
 
-                <div className="mt-2">
+                <div className={`${hasHoliday ? 'mt-0.5' : 'mt-2'}`}>
                   {displayMode === 'both' && (
                     <div
                       style={{ color: d.color }}
@@ -587,8 +635,21 @@ export const ThemeMiniPreview: React.FC<ThemeMiniPreviewProps> = ({ themeId, dis
                       <IconComp className="w-3 h-3 shrink-0" />
                     </div>
                   )}
-                  {displayMode === 'none' && null}
+                  {displayMode === 'none' && (
+                    <div
+                      style={{ backgroundColor: d.color }}
+                      className="w-3.5 h-1 rounded-full opacity-80"
+                    />
+                  )}
                 </div>
+
+                {hasHoliday && (
+                  <div className="absolute bottom-0.5 left-1.5 right-0.5 flex justify-center pointer-events-none">
+                    <span className="px-1 py-[1px] rounded-xs bg-rose-600/20 text-rose-600 dark:text-rose-400 border border-rose-600/40 font-extrabold text-[6.5px] leading-none truncate max-w-full">
+                      {holidayText}
+                    </span>
+                  </div>
+                )}
               </div>
             );
           })}

@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Menu,
   X,
@@ -25,6 +26,7 @@ import { usePwa } from '../utils/pwa';
 import { hapticTap } from '../utils/haptics';
 import { APP_VERSION } from '../utils/version';
 import { useUpdateCheck } from '../utils/useUpdateCheck';
+import { useModalKeyboard } from '../utils/backButton';
 
 interface NavItemData {
   to: string;
@@ -52,7 +54,17 @@ export const FloatingNavMenu: React.FC = () => {
     restoreNow,
     syncStatus,
     lastSyncedAt,
-  } = useAuthStore();
+  } = useAuthStore(
+    useShallow((state) => ({
+      user: state.user,
+      openAuthModal: state.openAuthModal,
+      logout: state.logout,
+      syncNow: state.syncNow,
+      restoreNow: state.restoreNow,
+      syncStatus: state.syncStatus,
+      lastSyncedAt: state.lastSyncedAt,
+    }))
+  );
 
   const { isInstalled, isStandalone, isApple, openGuide } = usePwa();
   const shouldShowInstallButton = !isInstalled && !isStandalone;
@@ -65,60 +77,55 @@ export const FloatingNavMenu: React.FC = () => {
     setIsOpen(false);
   }, [location.pathname]);
 
-  // Close menu on ESC key
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        setIsOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen]);
+  // Close menu on ESC key or hardware back button
+  useModalKeyboard(isOpen, () => setIsOpen(false));
 
-  const navItems: NavItemData[] = [
-    {
-      to: '/',
-      label: t('calendar', 'Takvim'),
-      description: 'Aylık vardiya ve gün detayları',
-      icon: <CalendarDays className="w-5 h-5" />,
-      iconBg: 'bg-blue-500/10 dark:bg-blue-500/20',
-      iconColor: 'text-blue-600 dark:text-blue-400',
-    },
-    {
-      to: '/leave-planner',
-      label: t('leave_planner', 'İzin Planı'),
-      description: 'Akıllı izin & tatil fırsatları',
-      icon: <Palmtree className="w-5 h-5" />,
-      iconBg: 'bg-amber-500/10 dark:bg-amber-500/20',
-      iconColor: 'text-amber-600 dark:text-amber-400',
-      badge: 'Fırsatlar',
-    },
-    {
-      to: '/holidays',
-      label: t('holidays', 'Resmi Tatiller'),
-      description: 'Senelik resmi tatiller ve özel günler',
-      icon: <CalendarHeart className="w-5 h-5" />,
-      iconBg: 'bg-rose-500/10 dark:bg-rose-500/20',
-      iconColor: 'text-rose-600 dark:text-rose-400',
-    },
-    {
-      to: '/patterns',
-      label: t('patterns', 'Vardiyalar'),
-      description: 'Ekip düzeni ve vardiya tipleri',
-      icon: <List className="w-5 h-5" />,
-      iconBg: 'bg-emerald-500/10 dark:bg-emerald-500/20',
-      iconColor: 'text-emerald-600 dark:text-emerald-400',
-    },
-    {
-      to: '/settings',
-      label: t('settings', 'Ayarlar'),
-      description: 'Görünüm, tema ve tercihler',
-      icon: <Settings className="w-5 h-5" />,
-      iconBg: 'bg-purple-500/10 dark:bg-purple-500/20',
-      iconColor: 'text-purple-600 dark:text-purple-400',
-    },
-  ];
+  const navItems: NavItemData[] = useMemo(() => {
+    if (!isOpen) return [];
+    return [
+      {
+        to: '/',
+        label: t('calendar', 'Takvim'),
+        description: 'Aylık vardiya ve gün detayları',
+        icon: <CalendarDays className="w-5 h-5" />,
+        iconBg: 'bg-blue-500/10 dark:bg-blue-500/20',
+        iconColor: 'text-blue-600 dark:text-blue-400',
+      },
+      {
+        to: '/leave-planner',
+        label: t('leave_planner', 'İzin Planı'),
+        description: 'Akıllı izin & tatil fırsatları',
+        icon: <Palmtree className="w-5 h-5" />,
+        iconBg: 'bg-amber-500/10 dark:bg-amber-500/20',
+        iconColor: 'text-amber-600 dark:text-amber-400',
+        badge: 'Fırsatlar',
+      },
+      {
+        to: '/holidays',
+        label: t('holidays', 'Resmi Tatiller'),
+        description: 'Senelik resmi tatiller ve özel günler',
+        icon: <CalendarHeart className="w-5 h-5" />,
+        iconBg: 'bg-rose-500/10 dark:bg-rose-500/20',
+        iconColor: 'text-rose-600 dark:text-rose-400',
+      },
+      {
+        to: '/patterns',
+        label: t('patterns', 'Vardiyalar'),
+        description: 'Ekip düzeni ve vardiya tipleri',
+        icon: <List className="w-5 h-5" />,
+        iconBg: 'bg-emerald-500/10 dark:bg-emerald-500/20',
+        iconColor: 'text-emerald-600 dark:text-emerald-400',
+      },
+      {
+        to: '/settings',
+        label: t('settings', 'Ayarlar'),
+        description: 'Görünüm, tema ve tercihler',
+        icon: <Settings className="w-5 h-5" />,
+        iconBg: 'bg-purple-500/10 dark:bg-purple-500/20',
+        iconColor: 'text-purple-600 dark:text-purple-400',
+      },
+    ];
+  }, [isOpen, t]);
 
   // Auto-hide the trigger button on Calendar page if the bottom day detail card is active
   const isCalendarPage = location.pathname === '/';
@@ -135,7 +142,7 @@ export const FloatingNavMenu: React.FC = () => {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
             onClick={() => setIsOpen(false)}
-            className="fixed inset-0 bg-slate-950/45 backdrop-blur-xs z-40 touch-none"
+            className="fixed inset-0 bg-slate-950/60 dark:bg-black/72 backdrop-blur-xs z-40 touch-none"
             aria-hidden="true"
           />
         )}
@@ -153,7 +160,7 @@ export const FloatingNavMenu: React.FC = () => {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.88, y: 16 }}
               transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-              className="mb-3 w-[275px] sm:w-[300px] max-h-[calc(100dvh-var(--sat)-var(--sab)-5.5rem)] overflow-y-auto bg-card/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200/90 dark:border-slate-800/90 rounded-3xl shadow-2xl p-2.5 pointer-events-auto"
+              className="mb-3 w-[275px] sm:w-[300px] max-h-[calc(100dvh-var(--sat)-var(--sab)-5.5rem)] overflow-y-auto bg-card dark:bg-slate-900 border border-slate-200 dark:border-slate-700/85 ring-1 ring-black/5 dark:ring-white/10 rounded-3xl shadow-[0_16px_44px_-10px_rgba(15,23,42,0.28)] dark:shadow-[0_20px_52px_-10px_rgba(0,0,0,0.72)] p-2.5 pointer-events-auto"
             >
               {/* Menu Header / Mini Banner */}
               <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between mb-2">
@@ -226,9 +233,16 @@ export const FloatingNavMenu: React.FC = () => {
 
                       <button
                         type="button"
-                        onClick={() => {
-                          if (window.confirm('Buluttaki son yedek bu cihaza yüklensin mi?')) {
-                            restoreNow();
+                        onClick={async () => {
+                          const ok = await useAppStore.getState().requestConfirm({
+                            title: 'Buluttan Geri Yükle',
+                            message: 'Buluttaki son yedek bu cihaza yüklenecektir. Devam etmek istiyor musunuz?',
+                            confirmLabel: 'Geri Yükle',
+                            cancelLabel: 'Vazgeç',
+                            variant: 'primary',
+                          });
+                          if (ok) {
+                            await restoreNow();
                           }
                         }}
                         disabled={syncStatus === 'syncing'}
@@ -242,9 +256,16 @@ export const FloatingNavMenu: React.FC = () => {
 
                     <button
                       type="button"
-                      onClick={() => {
-                        if (window.confirm('Oturumu kapatmak istediğinize emin misiniz?')) {
-                          logout();
+                      onClick={async () => {
+                        const ok = await useAppStore.getState().requestConfirm({
+                          title: 'Oturumu Kapat',
+                          message: 'Oturumu kapatmak istediğinize emin misiniz?',
+                          confirmLabel: 'Çıkış Yap',
+                          cancelLabel: 'Vazgeç',
+                          variant: 'danger',
+                        });
+                        if (ok) {
+                          await logout();
                         }
                       }}
                       className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold transition-colors cursor-pointer text-[10px]"
@@ -390,13 +411,21 @@ export const FloatingNavMenu: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-center space-x-2">
-                    <RefreshCw className={`w-4 h-4 shrink-0 ${hasUpdate ? 'text-amber-500 animate-spin' : 'text-slate-500 dark:text-slate-400'}`} />
+                    <RefreshCw
+                      className={`w-4 h-4 shrink-0 ${
+                        updateStatus === 'checking'
+                          ? 'animate-spin text-primary-500'
+                          : hasUpdate
+                          ? 'text-amber-500'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    />
                     <span>Güncellemeleri Denetle</span>
                   </div>
                   <div className="flex items-center space-x-1">
                     <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md ${
                       hasUpdate
-                        ? 'bg-amber-500 text-white animate-pulse'
+                        ? 'bg-amber-500 text-slate-950 font-black ring-1 ring-amber-300/60'
                         : 'bg-slate-200/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300'
                     }`}>
                       {hasUpdate ? 'YENİ SÜRÜM!' : `v${APP_VERSION}`}
@@ -417,7 +446,7 @@ export const FloatingNavMenu: React.FC = () => {
                   className="flex items-center space-x-1.5 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
                   title="Sürüm detayları ve güncellemeler"
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full ${hasUpdate ? 'bg-amber-500 animate-ping' : 'bg-emerald-500'}`} />
+                  <span className={`rounded-full ${hasUpdate ? 'w-2 h-2 bg-amber-500 ring-2 ring-amber-500/30' : 'w-1.5 h-1.5 bg-emerald-500'}`} />
                   <span className="font-bold">v{APP_VERSION}</span>
                   <span>•</span>
                   <span className={hasUpdate ? 'text-amber-600 dark:text-amber-400 font-bold' : ''}>
@@ -443,12 +472,14 @@ export const FloatingNavMenu: React.FC = () => {
               hapticTap();
               setIsOpen(!isOpen);
             }}
+            tabIndex={shouldHideTrigger ? -1 : 0}
+            aria-hidden={shouldHideTrigger || undefined}
             aria-expanded={isOpen}
             aria-label={isOpen ? 'Menüyü Kapat' : 'Menüyü Aç'}
             className={`w-12 h-12 rounded-full flex items-center justify-center shadow-xl border transition-all duration-200 active:scale-90 cursor-pointer touch-manipulation group ${
               isOpen
                 ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-700 dark:border-slate-300 rotate-90'
-                : 'bg-slate-900/90 dark:bg-slate-800/95 text-white hover:bg-slate-800 dark:hover:bg-slate-700 border-white/20 dark:border-slate-700/80 backdrop-blur-md shadow-primary-500/10'
+                : 'bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800 dark:hover:bg-slate-700 border-white/15 dark:border-slate-700/90 shadow-xl shadow-slate-950/30 dark:shadow-black/50'
             }`}
           >
             {isOpen ? (
@@ -458,7 +489,7 @@ export const FloatingNavMenu: React.FC = () => {
                 <Menu className="w-5 h-5 transition-transform group-hover:scale-110" />
                 {hasUpdate ? (
                   <span
-                    className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-amber-500 ring-2 ring-slate-900 shadow-sm animate-bounce"
+                    className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-amber-500 ring-2 ring-slate-900 dark:ring-slate-800 shadow-[0_0_0_2px_rgba(245,158,11,0.35)]"
                     title="Yeni Güncelleme Mevcut!"
                   />
                 ) : user ? (
@@ -468,7 +499,7 @@ export const FloatingNavMenu: React.FC = () => {
                   />
                 ) : (
                   location.pathname !== '/' && (
-                    <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-primary-400 animate-pulse ring-2 ring-slate-900" />
+                    <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-primary-400 ring-2 ring-slate-900" />
                   )
                 )}
               </div>

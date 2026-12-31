@@ -7,8 +7,9 @@ import {
   adjustLeaveBoundaries,
   generateLeaveOpportunities,
   calculateCustomLeavePlan,
+  groupVacationBlocks,
 } from '../leavePlanner';
-import { createTeamPattern, type ShiftPattern } from '../../db/db';
+import { createTeamPattern, type ShiftPattern, type ShiftException } from '../../db/db';
 
 describe('leavePlanner - Annual Leave Optimization Engine', () => {
   describe('Leave Period Classification', () => {
@@ -256,7 +257,20 @@ describe('leavePlanner - Annual Leave Optimization Engine', () => {
       expect(result.isValid).toBe(false);
       expect(result.hasBoundaryAdjustment).toBe(true);
       expect(result.suggestedStartDateStr).toBe('2026-04-22');
+      expect(result.formalStartDateStr).toBe('2026-04-22');
+      expect(result.formalEndDateStr).toBe('2026-04-27');
       expect(result.warningMessage).toContain('resmi tatil');
+    });
+
+    it('should warn when summer custom plan covers 2 distinct work blocks within a 32-day cycle', () => {
+      // Within 20 days (< 32-day cycle) in July, D1 has 2 distinct WORK blocks separated by REST days
+      const start = new Date(2026, 6, 1);
+      const end = new Date(2026, 6, 20);
+
+      const result = calculateCustomLeavePlan(d1Pattern, '2026-01-12', start, end);
+      expect(result.shiftCount).toBeGreaterThanOrEqual(2);
+      expect(result.summerWarning).toBeDefined();
+      expect(result.summerWarning).toContain('Yaz sezonunda');
     });
 
     it('should warn when summer custom plan exceeds 1 shift', () => {
@@ -267,6 +281,73 @@ describe('leavePlanner - Annual Leave Optimization Engine', () => {
       const result = calculateCustomLeavePlan(d1Pattern, '2026-01-12', start, end);
       expect(result.summerWarning).toBeDefined();
       expect(result.summerWarning).toContain('Yaz sezonunda');
+    });
+  });
+
+  describe('year-boundary work blocks', () => {
+    it('should preserve unclipped Dec 29 - Jan 3 work block across year boundary', () => {
+      const boundaryPattern: ShiftPattern = {
+        id: 'year-boundary-pattern',
+        name: '6 Work 14 Off',
+        cycleLength: 20,
+        days: [
+          ...Array.from({ length: 6 }, (_, i) => ({
+            dayIndex: i + 1,
+            type: 'WORK' as const,
+            name: `W${i + 1}`,
+            color: '#3b82f6',
+          })),
+          ...Array.from({ length: 14 }, (_, i) => ({
+            dayIndex: i + 7,
+            type: 'REST' as const,
+            name: `R${i + 1}`,
+            color: '#10b981',
+          })),
+        ],
+      };
+
+      // Day 1 starts on 2026-12-29 -> WORK block runs 2026-12-29 .. 2027-01-03 (Jan 3 is Sunday, adjusted to Jan 4 Mon)
+      const opps2026 = generateLeaveOpportunities(boundaryPattern, '2026-12-29', 2026);
+      const cross2026 = opps2026.find((o) => o.formalStartDateStr === '2026-12-29');
+      expect(cross2026).toBeDefined();
+      expect(cross2026!.formalEndDateStr).toBe('2027-01-04');
+
+      const opps2027 = generateLeaveOpportunities(boundaryPattern, '2026-12-29', 2027);
+      const cross2027 = opps2027.find((o) => o.formalStartDateStr === '2026-12-29');
+      expect(cross2027).toBeDefined();
+      expect(cross2027!.formalEndDateStr).toBe('2027-01-04');
+    });
+  });
+
+  describe('groupVacationBlocks', () => {
+    it('should bridge across Sunday and official holidays, deduplicate dates, and split on normal workdays', () => {
+      const exceptions: ShiftException[] = [
+        // Block 1: Sat 2026-04-18 & Mon 2026-04-20 (bridged across Sunday 2026-04-19), duplicate Sat entry
+        { id: 'v1', date: '2026-04-18', type: 'VACATION', name: 'Yıllık İzin', color: '#f59e0b' },
+        { id: 'v1-dup', date: '2026-04-18', type: 'VACATION', name: 'Yıllık İzin', color: '#f59e0b' },
+        { id: 'v2', date: '2026-04-20', type: 'VACATION', name: 'Yıllık İzin', color: '#f59e0b' },
+        // Gap on Tue 2026-04-21 (normal workday) -> must split!
+        // Block 2: Wed 2026-04-22 & Fri 2026-04-24 (bridged across 23 Nisan official holiday Thu 2026-04-23)
+        { id: 'v3', date: '2026-04-22', type: 'VACATION', name: 'Yıllık İzin', color: '#f59e0b' },
+        { id: 'v4', date: '2026-04-24', type: 'VACATION', name: 'Yıllık İzin', color: '#f59e0b' },
+        // Non-vacation ignored
+        { id: 'e1', date: '2026-04-21', type: 'EXCUSE', name: 'Mazeret', color: '#06b6d4' },
+      ];
+
+      const blocks = groupVacationBlocks(exceptions);
+      expect(blocks).toHaveLength(2);
+      expect(blocks[0]).toEqual({
+        startDate: '2026-04-18',
+        endDate: '2026-04-20',
+        dates: ['2026-04-18', '2026-04-20'],
+        daysSpent: 2,
+      });
+      expect(blocks[1]).toEqual({
+        startDate: '2026-04-22',
+        endDate: '2026-04-24',
+        dates: ['2026-04-22', '2026-04-24'],
+        daysSpent: 2,
+      });
     });
   });
 });

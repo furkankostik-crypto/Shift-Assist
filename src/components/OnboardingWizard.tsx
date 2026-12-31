@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Users,
   Sun,
@@ -15,11 +16,12 @@ import {
   ShieldCheck,
   LogIn,
 } from 'lucide-react';
-import { useAppStore } from '../store/useAppStore';
+import { useAppStore, CURRENT_SHIFT_SYSTEM_VERSION } from '../store/useAppStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, DEFAULT_PATTERN_START_DATE } from '../db/db';
 import { triggerAutoSync } from '../services/syncService';
+import { useModalKeyboard } from '../utils/backButton';
 import {
   CALENDAR_THEMES,
   SHIFT_DISPLAY_MODES,
@@ -74,15 +76,40 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
     setCalendarTheme,
     shiftDisplayMode,
     setShiftDisplayMode,
+    hasCompletedSetup,
+    isSetupModalOpen,
     setHasCompletedSetup,
+    setShiftSystemVersion,
     setIsSetupModalOpen,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      theme: state.theme,
+      setTheme: state.setTheme,
+      calendarTheme: state.calendarTheme,
+      setCalendarTheme: state.setCalendarTheme,
+      shiftDisplayMode: state.shiftDisplayMode,
+      setShiftDisplayMode: state.setShiftDisplayMode,
+      hasCompletedSetup: state.hasCompletedSetup,
+      isSetupModalOpen: state.isSetupModalOpen,
+      setHasCompletedSetup: state.setHasCompletedSetup,
+      setShiftSystemVersion: state.setShiftSystemVersion,
+      setIsSetupModalOpen: state.setIsSetupModalOpen,
+    }))
+  );
+
+  useModalKeyboard(isSetupModalOpen && hasCompletedSetup, () => setIsSetupModalOpen(false));
 
   const {
     user,
     openAuthModal,
     loginWithGoogle,
-  } = useAuthStore();
+  } = useAuthStore(
+    useShallow((state) => ({
+      user: state.user,
+      openAuthModal: state.openAuthModal,
+      loginWithGoogle: state.loginWithGoogle,
+    }))
+  );
 
   // 1: Team & Subteam, 2: Theme, 3: Calendar View, 4: User Login/Cloud, 5: Ready/Summary
   const [currentStep, setCurrentStep] = useState<number>(1);
@@ -104,7 +131,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
   // Sync initial selected team from existing active pattern
   useEffect(() => {
     if (activePattern?.patternId) {
-      const match = activePattern.patternId.match(/^pattern-([a-d])([1-4])$/i);
+      const match = activePattern.patternId.match(/^pattern-([a-d])([1-6])$/i);
       if (match) {
         setSelectedGroup(match[1].toUpperCase());
         setSelectedSubteam(match[2]);
@@ -125,11 +152,13 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
 
     setIsApplyingTeam(true);
     try {
-      await db.activePatterns.clear();
-      await db.activePatterns.add({
-        id: crypto.randomUUID(),
-        patternId,
-        startDate: DEFAULT_PATTERN_START_DATE,
+      await db.transaction('rw', db.activePatterns, async () => {
+        await db.activePatterns.clear();
+        await db.activePatterns.add({
+          id: crypto.randomUUID(),
+          patternId,
+          startDate: DEFAULT_PATTERN_START_DATE,
+        });
       });
       triggerAutoSync();
     } catch (err) {
@@ -155,6 +184,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
 
   const handleFinish = () => {
     setHasCompletedSetup(true);
+    setShiftSystemVersion(CURRENT_SHIFT_SYSTEM_VERSION);
     setIsSetupModalOpen(false);
     triggerAutoSync();
     if (onComplete) onComplete();
@@ -175,8 +205,18 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
   const currentThemeDef = CALENDAR_THEMES.find((ct) => ct.id === calendarTheme) || CALENDAR_THEMES[0];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center pt-[calc(var(--sat)+1rem)] pb-[calc(var(--sab)+1rem)] px-3 sm:px-6 bg-black/60 dark:bg-black/80 backdrop-blur-md overflow-y-auto">
+    <div
+      onClick={(e) => {
+        if (hasCompletedSetup && e.target === e.currentTarget) {
+          setIsSetupModalOpen(false);
+        }
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center pt-[calc(var(--sat)+1rem)] pb-[calc(var(--sab)+1rem)] px-3 sm:px-6 bg-black/60 dark:bg-black/80 backdrop-blur-md overflow-y-auto"
+    >
       <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('onboarding_title', 'Hoş Geldiniz!')}
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -224,9 +264,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
         {/* Progress Line */}
         <div className="w-full bg-slate-100 dark:bg-slate-800 h-1 relative overflow-hidden">
           <motion.div
-            className="h-full bg-gradient-to-r from-primary-500 to-indigo-500"
+            className="h-full w-full origin-left bg-gradient-to-r from-primary-500 to-indigo-500"
             initial={false}
-            animate={{ width: `${(currentStep / totalSteps) * 100}%` }}
+            animate={{ scaleX: currentStep / totalSteps }}
             transition={{ duration: 0.3 }}
           />
         </div>
@@ -285,8 +325,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                   <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 block mb-1.5 px-0.5">
                     2. {selectedGroup} Ekibi için Alt Ekibinizi Seçin
                   </label>
-                  <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
-                    {(['1', '2', '3', '4'] as const).map((num) => {
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 sm:gap-2">
+                    {(['1', '2', '3', '4', '5', '6'] as const).map((num) => {
                       const teamCode = `${selectedGroup}${num}`;
                       const isSelected = selectedSubteam === num;
 
@@ -323,7 +363,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                     <div className="flex items-center justify-between text-xs px-0.5">
                       <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200 text-[11px]">
                         <Users className="w-3.5 h-3.5 text-primary-500" />
-                        <span>{currentSelectedTeamCode} Ekibi (32 Günlük Döngü)</span>
+                        <span>{currentSelectedTeamCode} Ekibi (48 Günlük Döngü)</span>
                       </div>
                       <span className="text-[9px] bg-primary-100 dark:bg-primary-950 text-primary-700 dark:text-primary-300 font-bold px-2 py-0.5 rounded-full">
                         {isApplyingTeam ? 'Uygulanıyor...' : 'Takvimde Aktif'}
@@ -380,24 +420,24 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                     onClick={() => setTheme('light')}
                     className={`p-2.5 sm:p-3 rounded-2xl border-2 text-center transition-all cursor-pointer flex flex-col items-center justify-between h-24 sm:h-28 relative select-none touch-manipulation ${
                       theme === 'light'
-                        ? 'border-primary-500 bg-primary-50/80 text-primary-800 shadow-sm shadow-primary-500/10 ring-2 ring-primary-300/50'
-                        : 'border-slate-200/90 dark:border-slate-800 bg-card hover:border-slate-300 dark:hover:border-slate-700 text-slate-700'
+                        ? 'border-primary-500 bg-primary-50/80 dark:bg-primary-950/50 text-primary-800 dark:text-primary-300 shadow-sm shadow-primary-500/10 ring-2 ring-primary-300/50'
+                        : 'border-slate-200/90 dark:border-slate-800 bg-card hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shadow-2xs mb-1">
                       <Sun className="w-4 h-4" />
                     </div>
                     <div>
-                      <div className="font-black text-xs text-slate-900 leading-tight">
+                      <div className="font-black text-xs text-slate-900 dark:text-slate-100 leading-tight">
                         {t('theme_light', 'Açık')}
                       </div>
-                      <span className="text-[9px] text-slate-400 mt-0.5 block truncate max-w-full">
+                      <span className="text-[9px] text-slate-500 dark:text-slate-400 mt-0.5 block truncate max-w-full">
                         Aydınlık
                       </span>
                     </div>
                     {theme === 'light' && (
                       <div className="absolute top-1 right-1">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-primary-600" />
+                        <CheckCircle2 className="w-3.5 h-3.5 text-primary-600 dark:text-primary-400" />
                       </div>
                     )}
                   </button>
@@ -408,24 +448,24 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                     onClick={() => setTheme('dark')}
                     className={`p-2.5 sm:p-3 rounded-2xl border-2 text-center transition-all cursor-pointer flex flex-col items-center justify-between h-24 sm:h-28 relative select-none touch-manipulation ${
                       theme === 'dark'
-                        ? 'border-primary-500 bg-primary-950/50 text-primary-300 shadow-sm shadow-primary-500/20 ring-2 ring-primary-400/40'
-                        : 'border-slate-200/90 dark:border-slate-800 bg-card hover:border-slate-300 dark:hover:border-slate-700 text-slate-300'
+                        ? 'border-primary-500 bg-primary-50/80 dark:bg-primary-950/50 text-primary-800 dark:text-primary-300 shadow-sm shadow-primary-500/20 ring-2 ring-primary-400/40'
+                        : 'border-slate-200/90 dark:border-slate-800 bg-card hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     <div className="w-8 h-8 rounded-xl bg-indigo-950 text-indigo-400 flex items-center justify-center shadow-2xs mb-1">
                       <Moon className="w-4 h-4" />
                     </div>
                     <div>
-                      <div className="font-black text-xs text-slate-100 leading-tight">
+                      <div className="font-black text-xs text-slate-900 dark:text-slate-100 leading-tight">
                         {t('theme_dark', 'Koyu')}
                       </div>
-                      <span className="text-[9px] text-slate-400 mt-0.5 block truncate max-w-full">
+                      <span className="text-[9px] text-slate-500 dark:text-slate-400 mt-0.5 block truncate max-w-full">
                         OLED Siyah
                       </span>
                     </div>
                     {theme === 'dark' && (
                       <div className="absolute top-1 right-1">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-primary-400" />
+                        <CheckCircle2 className="w-3.5 h-3.5 text-primary-600 dark:text-primary-400" />
                       </div>
                     )}
                   </button>
@@ -447,7 +487,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                       <div className="font-black text-xs text-slate-900 dark:text-slate-100 leading-tight">
                         {t('theme_system', 'Sistem')}
                       </div>
-                      <span className="text-[9px] text-slate-400 mt-0.5 block truncate max-w-full">
+                      <span className="text-[9px] text-slate-500 dark:text-slate-400 mt-0.5 block truncate max-w-full">
                         Otomatik
                       </span>
                     </div>
@@ -481,7 +521,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                 <div className="bg-slate-100/80 dark:bg-slate-900/70 rounded-2xl p-2 sm:p-2.5 border border-slate-200/80 dark:border-slate-800 space-y-1.5 shadow-xs">
                   <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-300 px-1">
                     <span className="flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 ring-[3px] ring-emerald-500/25 shrink-0" />
                       <Palette className="w-3.5 h-3.5 text-primary-500" />
                       <span className="font-black text-slate-800 dark:text-slate-100">Canlı Takvim Önizlemesi</span>
                     </span>

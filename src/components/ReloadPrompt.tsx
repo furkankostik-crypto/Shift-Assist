@@ -1,30 +1,46 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { X } from 'lucide-react';
 import { notifyUpdateAvailable } from '../utils/useUpdateCheck';
 
+const UPDATE_CHECK_COOLDOWN_MS = 60 * 1000;
+
 function ReloadPrompt() {
+  const [swRegistration, setSwRegistration] = useState<ServiceWorkerRegistration | null>(null);
+  const lastUpdateCheckRef = useRef<number>(0);
+
   const {
     offlineReady: [offlineReady, setOfflineReady],
     needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
   } = useRegisterSW({
     onRegistered(r) {
-      // eslint-disable-next-line prefer-template
-      console.log('SW Registered: ' + r);
       if (r) {
-        // Also check when app returns to foreground on mobile
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') {
-            r.update().catch(() => {});
-          }
-        });
+        lastUpdateCheckRef.current = Date.now();
+        setSwRegistration(r);
       }
     },
     onRegisterError(error) {
-      console.log('SW registration error', error);
+      console.warn('SW registration error', error);
     },
   });
+
+  useEffect(() => {
+    if (!swRegistration) return;
+    const triggerCheck = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastUpdateCheckRef.current < UPDATE_CHECK_COOLDOWN_MS) return;
+      lastUpdateCheckRef.current = now;
+      swRegistration.update().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', triggerCheck);
+    window.addEventListener('focus', triggerCheck);
+    return () => {
+      document.removeEventListener('visibilitychange', triggerCheck);
+      window.removeEventListener('focus', triggerCheck);
+    };
+  }, [swRegistration]);
 
   useEffect(() => {
     if (needRefresh) {
@@ -40,32 +56,37 @@ function ReloadPrompt() {
   if (!offlineReady && !needRefresh) return null;
 
   return (
-    <div className="fixed bottom-20 left-4 right-4 md:left-auto md:right-4 md:bottom-4 md:w-96 z-50 animate-in slide-in-from-bottom-5">
-      <div className="bg-card border border-primary-200 dark:border-primary-900 shadow-xl rounded-2xl p-4 relative overflow-hidden">
-        <div className="absolute top-0 left-0 w-1 h-full bg-primary-500"></div>
-        
-        <button onClick={close} className="absolute top-2 right-2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
-          <X className="w-5 h-5" />
-        </button>
-        
-        <div className="pr-6">
-          <h3 className="font-bold text-lg mb-1">
-            {offlineReady ? 'Çevrimdışı Çalışmaya Hazır' : 'Yeni Sürüm Mevcut!'}
-          </h3>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mb-3">
-            {offlineReady
-              ? 'Uygulama artık internet olmadan da tamamen kullanılabilir.'
-              : 'Uygulamanın yeni bir sürümü var. Güncellemek için tıklayın.'}
-          </p>
-          
+    <div className="fixed top-[calc(0.65rem+var(--sat))] left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto sm:min-w-[360px] sm:max-w-lg z-50 animate-in fade-in slide-in-from-top-3">
+      <div className="bg-card/95 dark:bg-slate-900/95 backdrop-blur-sm border border-primary-300/70 dark:border-primary-700/70 shadow-xl rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              needRefresh ? 'bg-primary-500 ring-4 ring-primary-500/20' : 'bg-emerald-500'
+            }`}
+          />
+          <span className="text-xs sm:text-[13px] font-extrabold text-slate-900 dark:text-slate-100 truncate">
+            {offlineReady ? 'Çevrimdışı kullanıma hazır' : 'Yeni sürüm hazır'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
           {needRefresh && (
             <button
-              className="w-full bg-primary-600 hover:bg-primary-700 text-white font-medium py-2 rounded-xl transition-colors"
+              type="button"
+              className="px-3 py-1.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-extrabold transition-colors cursor-pointer active:scale-95"
               onClick={() => updateServiceWorker(true)}
             >
-              Uygulamayı Güncelle
+              Yenile
             </button>
           )}
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Kapat"
+            className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       </div>
     </div>
