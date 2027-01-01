@@ -11,7 +11,12 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format } from 'date-fns';
-import { db, DEFAULT_PATTERN_START_DATE, type ShiftPattern } from '../db/db';
+import {
+  db,
+  BUILT_IN_TEAM_PATTERN_REGEX,
+  DEFAULT_PATTERN_START_DATE,
+  type ShiftPattern,
+} from '../db/db';
 import { hapticTap, hapticSuccess } from '../utils/haptics';
 import { triggerAutoSync } from '../services/syncService';
 import { useModalKeyboard } from '../utils/backButton';
@@ -27,7 +32,8 @@ interface QuickTeamSelectorSheetProps {
 
 const GROUPS = ['A', 'B', 'C', 'D'] as const;
 type GroupType = typeof GROUPS[number];
-const SUB_TEAMS = [1, 2, 3, 4, 5, 6] as const;
+const SUB_TEAMS = [1, 2, 3, 4, 5, 6, 'X'] as const;
+type SubTeamType = typeof SUB_TEAMS[number];
 
 export const QuickTeamSelectorSheet: React.FC<QuickTeamSelectorSheetProps> = ({
   isOpen,
@@ -64,7 +70,7 @@ export const QuickTeamSelectorSheet: React.FC<QuickTeamSelectorSheetProps> = ({
 
   // Custom (non-built-in) user patterns memoized to avoid re-renders
   const customPatterns = useMemo(
-    () => patterns.filter((p) => !/^pattern-[a-d][1-6]$/.test(p.id)),
+    () => patterns.filter((p) => !BUILT_IN_TEAM_PATTERN_REGEX.test(p.id)),
     [patterns]
   );
 
@@ -75,7 +81,7 @@ export const QuickTeamSelectorSheet: React.FC<QuickTeamSelectorSheetProps> = ({
       return;
     }
     if (activePatternId) {
-      const match = activePatternId.match(/^pattern-([a-d])[1-6]$/);
+      const match = activePatternId.match(/^pattern-([a-d])(?:[1-6]|x)$/i);
       if (match) {
         setSelectedGroup(match[1].toUpperCase() as GroupType);
         setActiveTab('standard');
@@ -99,9 +105,9 @@ export const QuickTeamSelectorSheet: React.FC<QuickTeamSelectorSheetProps> = ({
 
   if (!isOpen) return null;
 
-  // Handler for 1-tap selection of built-in 48-day team pattern
-  const handleSelectTeam = async (group: GroupType, subTeam: number) => {
-    const patternId = `pattern-${group.toLowerCase()}${subTeam}`;
+  // Handler for 1-tap selection of built-in team pattern (48-day or 8-day X)
+  const handleSelectTeam = async (group: GroupType, subTeam: SubTeamType) => {
+    const patternId = `pattern-${group.toLowerCase()}${String(subTeam).toLowerCase()}`;
     if (effectiveActivePatternId === patternId) {
       hapticTap();
       return;
@@ -180,7 +186,10 @@ export const QuickTeamSelectorSheet: React.FC<QuickTeamSelectorSheetProps> = ({
   const getCleanPatternName = (pattern?: ShiftPattern) => {
     if (!pattern?.name) return 'Henüz Seçilmedi';
     const cleaned = pattern.name.replace(/\s*\(HAT\)/gi, '').trim();
-    if (!/^pattern-[a-d][1-6]$/i.test(pattern.id)) {
+    if (!BUILT_IN_TEAM_PATTERN_REGEX.test(pattern.id)) {
+      return cleaned;
+    }
+    if (/x$/i.test(pattern.id)) {
       return cleaned;
     }
     return cleaned.replace(/\s*ekib[iİ]/gi, '').trim() + ' Ekibi';
@@ -334,7 +343,7 @@ export const QuickTeamSelectorSheet: React.FC<QuickTeamSelectorSheetProps> = ({
                 </div>
               </div>
 
-              {/* Step 2: Sub-team Selection (1, 2, 3, 4) with 1-tap apply */}
+              {/* Step 2: Sub-team Selection (1-6, X) with 1-tap apply */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -347,7 +356,8 @@ export const QuickTeamSelectorSheet: React.FC<QuickTeamSelectorSheetProps> = ({
 
                 <div className="grid grid-cols-2 gap-2">
                   {SUB_TEAMS.map((sub) => {
-                    const targetPatternId = `pattern-${selectedGroup.toLowerCase()}${sub}`;
+                    const isX = sub === 'X';
+                    const targetPatternId = `pattern-${selectedGroup.toLowerCase()}${String(sub).toLowerCase()}`;
                     const isSubActive = effectiveActivePatternId === targetPatternId;
 
                     return (
@@ -356,6 +366,8 @@ export const QuickTeamSelectorSheet: React.FC<QuickTeamSelectorSheetProps> = ({
                         type="button"
                         onClick={() => handleSelectTeam(selectedGroup, sub)}
                         className={`p-3 rounded-2xl border-2 transition-all cursor-pointer flex items-center justify-between relative touch-manipulation active:scale-95 ${
+                          isX ? 'col-span-2' : ''
+                        } ${
                           isSubActive
                             ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-100 shadow-sm ring-2 ring-emerald-500/30'
                             : 'border-slate-200/90 dark:border-slate-800 bg-card hover:border-primary-400 dark:hover:border-primary-600 text-slate-800 dark:text-slate-100 hover:bg-primary-50/30 dark:hover:bg-primary-950/20 shadow-2xs'
@@ -369,14 +381,20 @@ export const QuickTeamSelectorSheet: React.FC<QuickTeamSelectorSheetProps> = ({
                                 : 'bg-primary-500/10 text-primary-600 dark:text-primary-400'
                             }`}
                           >
-                            {selectedGroup}-{sub}
+                            {isX ? `${selectedGroup}X` : `${selectedGroup}-${sub}`}
                           </div>
                           <div className="min-w-0 text-left">
                             <span className="font-extrabold text-xs block truncate text-slate-900 dark:text-slate-100">
-                              {selectedGroup}-{sub} Ekibi
+                              {isX
+                                ? `${selectedGroup}X Ekibi (3 Off Yok)`
+                                : `${selectedGroup}-${sub} Ekibi`}
                             </span>
                             <span className="text-[10px] text-slate-400 dark:text-slate-500 block truncate">
-                              {isSubActive ? 'Şu Anda Aktif' : 'Uygulamak için dokunun'}
+                              {isSubActive
+                                ? 'Şu Anda Aktif'
+                                : isX
+                                ? '8 günlük klasik döngü · 3 off yok'
+                                : 'Uygulamak için dokunun'}
                             </span>
                           </div>
                         </div>

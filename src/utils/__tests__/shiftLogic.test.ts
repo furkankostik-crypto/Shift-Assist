@@ -66,12 +66,17 @@ describe('shiftLogic - getShiftForDate', () => {
     expect(oneCycleBefore?.name).toBe('Gündüz 1');
   });
 
-  it('should accurately calculate shifts for official 48-day Dengeli Off team patterns', () => {
-    expect(DEFAULT_PATTERNS).toHaveLength(24);
+  it('should accurately calculate shifts for official 48-day Dengeli Off and 8-day X team patterns', () => {
+    expect(DEFAULT_PATTERNS).toHaveLength(28);
     expect(DEFAULT_PATTERN_START_DATE).toBe('2026-12-28');
 
+    const standardPatterns = DEFAULT_PATTERNS.filter((p) => !/x$/i.test(p.id));
+    const xPatterns = DEFAULT_PATTERNS.filter((p) => /x$/i.test(p.id));
+    expect(standardPatterns).toHaveLength(24);
+    expect(xPatterns).toHaveLength(4);
+
     // Every team in the 48-day Dengeli Off cycle must have 11 Sabah, 12 Öğle, 11 Gece, 14 Off
-    for (const pattern of DEFAULT_PATTERNS) {
+    for (const pattern of standardPatterns) {
       expect(pattern.cycleLength).toBe(48);
       expect(pattern.days).toHaveLength(48);
       const counts = { Sabah: 0, Öğle: 0, Gece: 0, Off: 0 };
@@ -79,6 +84,23 @@ describe('shiftLogic - getShiftForDate', () => {
         counts[d.name as keyof typeof counts] += 1;
       }
       expect(counts).toEqual({ Sabah: 11, Öğle: 12, Gece: 11, Off: 14 });
+    }
+
+    // Every X team uses the pure 8-day rotation with never 3 consecutive Off days
+    for (const pattern of xPatterns) {
+      expect(pattern.cycleLength).toBe(8);
+      expect(pattern.days).toHaveLength(8);
+      const counts = { Sabah: 0, Öğle: 0, Gece: 0, Off: 0 };
+      for (const d of pattern.days) {
+        counts[d.name as keyof typeof counts] += 1;
+      }
+      expect(counts).toEqual({ Sabah: 2, Öğle: 2, Gece: 2, Off: 2 });
+      const doubled = [...pattern.days, ...pattern.days];
+      let streak = 0;
+      for (const d of doubled) {
+        streak = d.type === 'REST' ? streak + 1 : 0;
+        expect(streak).toBeLessThanOrEqual(2);
+      }
     }
 
     // Spot-check exact dates from Dengeli Off.xlsx (anchor: 2026-12-28)

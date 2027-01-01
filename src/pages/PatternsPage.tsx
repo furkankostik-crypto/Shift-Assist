@@ -22,7 +22,12 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, type ShiftPattern, DEFAULT_PATTERN_START_DATE } from '../db/db';
+import {
+  db,
+  BUILT_IN_TEAM_PATTERN_REGEX,
+  type ShiftPattern,
+  DEFAULT_PATTERN_START_DATE,
+} from '../db/db';
 import { PatternBuilder } from '../components/PatternBuilder';
 import { SetPatternStartDateModal } from '../components/SetPatternStartDateModal';
 import { ShiftTypesTab } from '../components/ShiftTypesTab';
@@ -32,7 +37,8 @@ import { hapticTap, hapticSuccess } from '../utils/haptics';
 
 const GROUPS = ['A', 'B', 'C', 'D'] as const;
 type GroupType = typeof GROUPS[number];
-const SUB_TEAMS = [1, 2, 3, 4, 5, 6] as const;
+const SUB_TEAMS = [1, 2, 3, 4, 5, 6, 'X'] as const;
+type SubTeamType = typeof SUB_TEAMS[number];
 
 const getPatternColumns = (pattern: ShiftPattern): number => {
   if (pattern.columns && pattern.columns > 0) return pattern.columns;
@@ -79,11 +85,11 @@ const PatternsPage = () => {
   const activePattern = patterns?.find((p) => p.id === activePatternObj?.patternId);
 
   const activePatternId = activePatternObj?.patternId;
-  const defaultPatternMatch = activePatternId?.match(/^pattern-([a-d])([1-6])$/);
+  const defaultPatternMatch = activePatternId?.match(/^pattern-([a-d])([1-6]|x)$/i);
   const matchedGroup = defaultPatternMatch ? (defaultPatternMatch[1].toUpperCase() as GroupType) : null;
   const isDefaultActivePattern = !!defaultPatternMatch;
   const activeDefaultTeamCode = defaultPatternMatch
-    ? `${defaultPatternMatch[1].toUpperCase()}${defaultPatternMatch[2]}`
+    ? `${defaultPatternMatch[1].toUpperCase()}${defaultPatternMatch[2].toUpperCase()}`
     : null;
 
   // Auto-sync selected group with currently active default pattern
@@ -93,10 +99,10 @@ const PatternsPage = () => {
     }
   }, [matchedGroup]);
 
-  // Custom user patterns (exclude built-in pattern-a1 to pattern-d6)
+  // Custom user patterns (exclude built-in team patterns)
   const customPatterns = useMemo(() => {
     if (!patterns) return [];
-    return patterns.filter((p) => !/^pattern-[a-d][1-6]$/.test(p.id));
+    return patterns.filter((p) => !BUILT_IN_TEAM_PATTERN_REGEX.test(p.id));
   }, [patterns]);
 
   // Toast notification state
@@ -120,7 +126,7 @@ const PatternsPage = () => {
   const handleApplyStartDateFromList = async (startDate: string) => {
     if (!patternForStartDate) return;
 
-    const isDefaultPattern = /^pattern-[a-d][1-6]$/.test(patternForStartDate.id);
+    const isDefaultPattern = BUILT_IN_TEAM_PATTERN_REGEX.test(patternForStartDate.id);
     await db.transaction('rw', [db.patterns, db.activePatterns], async () => {
       if (!isDefaultPattern) {
         await db.patterns.update(patternForStartDate.id, { startDate });
@@ -138,9 +144,9 @@ const PatternsPage = () => {
     showToast('Vardiya düzeni takvime uygulandı! 🎉');
   };
 
-  const handleSelectTeam = async (group: GroupType, sub: number) => {
+  const handleSelectTeam = async (group: GroupType, sub: SubTeamType) => {
     hapticTap();
-    const patternId = `pattern-${group.toLowerCase()}${sub}`;
+    const patternId = `pattern-${group.toLowerCase()}${String(sub).toLowerCase()}`;
     await db.transaction('rw', db.activePatterns, async () => {
       await db.activePatterns.clear();
       await db.activePatterns.add({
@@ -394,10 +400,11 @@ const PatternsPage = () => {
                     })}
                   </div>
 
-                  {/* Sub-teams grid: A1..A6, B1..B6, C1..C6, D1..D6 */}
+                  {/* Sub-teams grid: A1..A6, AX, etc. */}
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 sm:gap-2 pt-1">
                     {SUB_TEAMS.map((sub) => {
-                      const patternId = `pattern-${selectedGroup.toLowerCase()}${sub}`;
+                      const isX = sub === 'X';
+                      const patternId = `pattern-${selectedGroup.toLowerCase()}${String(sub).toLowerCase()}`;
                       const isTeamActive = activePatternObj?.patternId === patternId;
                       const teamCode = `${selectedGroup}${sub}`;
 
@@ -407,13 +414,15 @@ const PatternsPage = () => {
                           type="button"
                           onClick={() => handleSelectTeam(selectedGroup, sub)}
                           className={`py-2.5 sm:py-3 px-1 rounded-xl border-2 transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 active:scale-95 touch-manipulation relative ${
+                            isX ? 'col-span-3 sm:col-span-6' : ''
+                          } ${
                             isTeamActive
                               ? 'border-emerald-500 bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-100 shadow-xs ring-2 ring-emerald-500/25'
                               : 'border-slate-200/90 dark:border-slate-800 bg-card hover:border-primary-400 text-slate-800 dark:text-slate-100 hover:bg-primary-50/30'
                           }`}
                         >
                           <span className={`text-sm sm:text-base font-black ${isTeamActive ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-900 dark:text-slate-100'}`}>
-                            {teamCode}
+                            {isX ? `${teamCode} (3 Off Yok)` : teamCode}
                           </span>
                           {isTeamActive ? (
                             <span className="flex items-center gap-0.5 text-[9px] font-black text-emerald-600 dark:text-emerald-400">
@@ -422,7 +431,7 @@ const PatternsPage = () => {
                             </span>
                           ) : (
                             <span className="text-[9px] text-slate-400 dark:text-slate-500 font-medium">
-                              Seç
+                              {isX ? '8 Günlük Döngü' : 'Seç'}
                             </span>
                           )}
                         </button>
@@ -711,7 +720,7 @@ const PatternsPage = () => {
         initialDate={
           patternForStartDate && activePatternObj?.patternId === patternForStartDate.id
             ? activePatternObj.startDate
-            : /^pattern-[a-d][1-6]$/.test(patternForStartDate?.id || '')
+            : BUILT_IN_TEAM_PATTERN_REGEX.test(patternForStartDate?.id || '')
             ? DEFAULT_PATTERN_START_DATE
             : patternForStartDate?.startDate
         }

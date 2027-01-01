@@ -42,7 +42,7 @@ describe('db - Dexie IndexedDB & Seeds', () => {
   it('should seed default team patterns and activate D1 by default', async () => {
     await ensureDefaultPatterns();
     const patternsCount = await db.patterns.count();
-    expect(patternsCount).toBe(24);
+    expect(patternsCount).toBe(28);
     expect(patternsCount).toBe(DEFAULT_PATTERNS.length);
 
     const activeList = await db.activePatterns.toArray();

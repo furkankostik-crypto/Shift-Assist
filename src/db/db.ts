@@ -251,7 +251,7 @@ export const DEFAULT_SHIFT_TYPES: ShiftType[] = [
 
 export const LEGACY_PATTERN_START_DATE = '2026-01-12';
 export const DEFAULT_PATTERN_START_DATE = '2026-12-28';
-export const BUILT_IN_TEAM_PATTERN_REGEX = /^pattern-[a-d][1-6]$/i;
+export const BUILT_IN_TEAM_PATTERN_REGEX = /^pattern-[a-d](?:[1-6]|x)$/i;
 
 const MORNING_SHIFT_DEF = {
   shiftTypeId: 'st-morning',
@@ -295,7 +295,9 @@ const REST_SHIFT_DEF = {
 
 export function createTeamPattern(teamId: string): ShiftPattern {
   const teamGroup = teamId[0].toUpperCase() as 'A' | 'B' | 'C' | 'D';
-  const subTeam = parseInt(teamId[1], 10) as 1 | 2 | 3 | 4 | 5 | 6;
+  const subKey = teamId[1].toUpperCase();
+  const isNoThreeOff = subKey === 'X';
+  const cycleLength = isNoThreeOff ? 8 : 48;
 
   // Base 8-day rotation offsets aligned to 2026-12-28 (Dengeli Off Excel Day 1)
   const groupOffsets: Record<'A' | 'B' | 'C' | 'D', number> = {
@@ -313,12 +315,17 @@ export function createTeamPattern(teamId: string): ShiftPattern {
   };
 
   const offset = groupOffsets[teamGroup];
-  const firstMorningOff = (firstMorningBaseByGroup[teamGroup] + (subTeam - 1) * 8) % 48;
-  const secondNightOff = (firstMorningOff + 21) % 48;
-  const extras = new Set([firstMorningOff, secondNightOff]);
+  const extras = new Set<number>();
+  if (!isNoThreeOff) {
+    const subTeam = parseInt(subKey, 10) as 1 | 2 | 3 | 4 | 5 | 6;
+    const firstMorningOff = (firstMorningBaseByGroup[teamGroup] + (subTeam - 1) * 8) % 48;
+    const secondNightOff = (firstMorningOff + 21) % 48;
+    extras.add(firstMorningOff);
+    extras.add(secondNightOff);
+  }
   const days: ShiftDay[] = [];
 
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < cycleLength; i++) {
     const dayInBlock = (i + offset) % 8;
     let template:
       | typeof REST_SHIFT_DEF
@@ -355,8 +362,10 @@ export function createTeamPattern(teamId: string): ShiftPattern {
 
   return {
     id: `pattern-${teamId.toLowerCase()}`,
-    name: `${teamId.toUpperCase()} Ekibi (HAT)`,
-    cycleLength: 48,
+    name: isNoThreeOff
+      ? `${teamGroup}X Ekibi (3 Off Yok)`
+      : `${teamId.toUpperCase()} Ekibi (HAT)`,
+    cycleLength,
     columns: 8,
     days,
     createdAt: new Date().toISOString(),
@@ -364,10 +373,10 @@ export function createTeamPattern(teamId: string): ShiftPattern {
 }
 
 export const DEFAULT_PATTERNS: ShiftPattern[] = [
-  createTeamPattern('A1'), createTeamPattern('A2'), createTeamPattern('A3'), createTeamPattern('A4'), createTeamPattern('A5'), createTeamPattern('A6'),
-  createTeamPattern('B1'), createTeamPattern('B2'), createTeamPattern('B3'), createTeamPattern('B4'), createTeamPattern('B5'), createTeamPattern('B6'),
-  createTeamPattern('C1'), createTeamPattern('C2'), createTeamPattern('C3'), createTeamPattern('C4'), createTeamPattern('C5'), createTeamPattern('C6'),
-  createTeamPattern('D1'), createTeamPattern('D2'), createTeamPattern('D3'), createTeamPattern('D4'), createTeamPattern('D5'), createTeamPattern('D6'),
+  createTeamPattern('A1'), createTeamPattern('A2'), createTeamPattern('A3'), createTeamPattern('A4'), createTeamPattern('A5'), createTeamPattern('A6'), createTeamPattern('AX'),
+  createTeamPattern('B1'), createTeamPattern('B2'), createTeamPattern('B3'), createTeamPattern('B4'), createTeamPattern('B5'), createTeamPattern('B6'), createTeamPattern('BX'),
+  createTeamPattern('C1'), createTeamPattern('C2'), createTeamPattern('C3'), createTeamPattern('C4'), createTeamPattern('C5'), createTeamPattern('C6'), createTeamPattern('CX'),
+  createTeamPattern('D1'), createTeamPattern('D2'), createTeamPattern('D3'), createTeamPattern('D4'), createTeamPattern('D5'), createTeamPattern('D6'), createTeamPattern('DX'),
 ];
 
 const db = new Dexie('VardiyaTakipDB') as Dexie & {

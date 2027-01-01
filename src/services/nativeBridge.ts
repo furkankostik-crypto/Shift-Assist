@@ -1,6 +1,7 @@
 import { registerPlugin } from '@capacitor/core';
 import {
   db,
+  BUILT_IN_TEAM_PATTERN_REGEX,
   DEFAULT_PATTERN_START_DATE,
   type ShiftException,
   type ShiftPattern,
@@ -95,8 +96,8 @@ export function shortenShiftLabel(name: string): string {
 function formatTeamName(pattern: ShiftPattern): string {
   let raw = (pattern.name || '').trim().replace(/\s*\(HAT\)\s*$/i, '').trim();
   raw = raw.replace(/\s+(ekibi)(\s+\1)+$/i, ' $1');
-  if (/^pattern-[a-d][1-6]$/i.test(pattern.id)) {
-    if (!/\bekibi$/i.test(raw)) {
+  if (BUILT_IN_TEAM_PATTERN_REGEX.test(pattern.id)) {
+    if (!/\bekibi\b/i.test(raw)) {
       const code = pattern.id.replace(/^pattern-/i, '').toUpperCase();
       raw = raw ? `${raw} Ekibi` : `${code} Ekibi`;
     }

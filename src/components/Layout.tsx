@@ -8,12 +8,13 @@ import { useAppStore, CURRENT_SHIFT_SYSTEM_VERSION } from '../store/useAppStore'
 import { useAuthStore } from '../store/useAuthStore';
 import { isNativeApp } from '../utils/platform';
 import { popAndRunBackHandler } from '../utils/backButton';
-import { getPwaState, closePwaInstallGuide } from '../utils/pwa';
+import { getPwaState, closePwaInstallGuide, usePwa } from '../utils/pwa';
 import { initNativeWidgetSyncListener, setNativeSystemBars } from '../services/nativeBridge';
 import ReloadPrompt from './ReloadPrompt';
 import FloatingNavMenu from './FloatingNavMenu';
 import { PwaInstallPrompt } from './PwaInstallPrompt';
 import { IosInstallBanner } from './IosInstallBanner';
+import { InstallGateScreen } from './InstallGateScreen';
 import ConfirmDialog from './ConfirmDialog';
 
 const OnboardingWizard = lazy(() =>
@@ -52,6 +53,7 @@ const GlobalToast = () => {
 };
 
 const Layout = () => {
+  const { isStandalone } = usePwa();
   const theme = useAppStore((state) => state.theme);
   const hasCompletedSetup = useAppStore((state) => state.hasCompletedSetup);
   const shiftSystemVersion = useAppStore((state) => state.shiftSystemVersion);
@@ -189,6 +191,10 @@ const Layout = () => {
       }
     };
   }, [navigate]);
+
+  if (!isNativeApp() && !isStandalone) {
+    return <InstallGateScreen />;
+  }
 
   return (
     <div className="flex flex-col h-[100dvh] bg-background text-foreground overflow-hidden pt-[var(--sat)] pl-[var(--sal)] pr-[var(--sar)]">

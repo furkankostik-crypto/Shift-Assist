@@ -16,7 +16,7 @@ import { hapticTap, hapticSuccess } from '../utils/haptics';
 import { useModalKeyboard } from '../utils/backButton';
 
 // Apple SF Symbol: Native Share Icon
-const AppleShareIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+export const AppleShareIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg
     viewBox="0 0 24 24"
     fill="none"
@@ -34,7 +34,7 @@ const AppleShareIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5
 );
 
 // Apple SF Symbol: Add to Home Screen Icon
-const AppleAddToHomeScreenIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+export const AppleAddToHomeScreenIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg
     viewBox="0 0 24 24"
     fill="none"

@@ -12,6 +12,8 @@ export const IosInstallBanner: React.FC = () => {
   const { isApple, isStandalone, isInstalled, openGuide, isInAppBrowser } = usePwa();
   const isDayDetailOpen = useAppStore((s) => s.isDayDetailOpen);
   const leavePreview = useAppStore((s) => s.leavePreview);
+  const hasCompletedSetup = useAppStore((s) => s.hasCompletedSetup);
+  const isSetupModalOpen = useAppStore((s) => s.isSetupModalOpen);
   const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
@@ -57,7 +59,7 @@ export const IosInstallBanner: React.FC = () => {
 
   return (
     <AnimatePresence>
-      {isVisible && !isDayDetailOpen && !leavePreview && (
+      {isVisible && hasCompletedSetup && !isSetupModalOpen && !isDayDetailOpen && !leavePreview && (
         <aside aria-label="iPhone Yükleme Bildirimi" className="fixed bottom-[calc(4.5rem+var(--sab))] left-3 right-3 sm:left-auto sm:right-6 sm:max-w-md z-40 pointer-events-none">
           <motion.div
             initial={{ opacity: 0, y: 35, scale: 0.95 }}
