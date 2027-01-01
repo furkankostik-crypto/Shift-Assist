@@ -131,10 +131,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
   // Sync initial selected team from existing active pattern
   useEffect(() => {
     if (activePattern?.patternId) {
-      const match = activePattern.patternId.match(/^pattern-([a-d])([1-6])$/i);
+      const match = activePattern.patternId.match(/^pattern-([a-d])([1-6]|x)$/i);
       if (match) {
         setSelectedGroup(match[1].toUpperCase());
-        setSelectedSubteam(match[2]);
+        setSelectedSubteam(match[2].toUpperCase());
       }
     }
   }, [activePattern?.patternId]);
@@ -148,7 +148,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
   const handleSelectTeam = async (group: string, sub: string) => {
     setSelectedGroup(group);
     setSelectedSubteam(sub);
-    const patternId = `pattern-${group.toLowerCase()}${sub}`;
+    const patternId = `pattern-${group.toLowerCase()}${sub.toLowerCase()}`;
 
     setIsApplyingTeam(true);
     try {
@@ -326,7 +326,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                     2. {selectedGroup} Ekibi için Alt Ekibinizi Seçin
                   </label>
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 sm:gap-2">
-                    {(['1', '2', '3', '4', '5', '6'] as const).map((num) => {
+                    {(['1', '2', '3', '4', '5', '6', 'X'] as const).map((num) => {
+                      const isX = num === 'X';
                       const teamCode = `${selectedGroup}${num}`;
                       const isSelected = selectedSubteam === num;
 
@@ -336,12 +337,16 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                           type="button"
                           onClick={() => handleSelectTeam(selectedGroup, num)}
                           className={`py-2 px-1 rounded-xl text-center font-black transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 border-2 touch-manipulation ${
+                            isX ? 'col-span-3 sm:col-span-6' : ''
+                          } ${
                             isSelected
                               ? 'bg-primary-600 text-white border-primary-600 shadow-md shadow-primary-500/25 ring-2 ring-primary-400/40 scale-[1.03]'
                               : 'bg-card hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200/90 dark:border-slate-700/80'
                           }`}
                         >
-                          <span className="text-sm font-black tracking-wide">{teamCode}</span>
+                          <span className="text-sm font-black tracking-wide">
+                            {isX ? `${teamCode} (3 Off Yok)` : teamCode}
+                          </span>
                           <span
                             className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full ${
                               isSelected
@@ -349,7 +354,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                                 : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
                             }`}
                           >
-                            {isSelected ? '✓ Seçili' : 'Seç'}
+                            {isSelected ? '✓ Seçili' : isX ? '8 Günlük Döngü' : 'Seç'}
                           </span>
                         </button>
                       );
@@ -363,7 +368,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                     <div className="flex items-center justify-between text-xs px-0.5">
                       <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200 text-[11px]">
                         <Users className="w-3.5 h-3.5 text-primary-500" />
-                        <span>{currentSelectedTeamCode} Ekibi (48 Günlük Döngü)</span>
+                        <span>{currentSelectedTeamCode} Ekibi ({currentSelectedPattern.cycleLength} Günlük Döngü)</span>
                       </div>
                       <span className="text-[9px] bg-primary-100 dark:bg-primary-950 text-primary-700 dark:text-primary-300 font-bold px-2 py-0.5 rounded-full">
                         {isApplyingTeam ? 'Uygulanıyor...' : 'Takvimde Aktif'}
