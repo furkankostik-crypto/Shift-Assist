@@ -36,6 +36,7 @@ import {
   isValidLeaveBoundary,
 } from '../utils/leavePlanner';
 import { formatToFullDateFast } from '../utils/holidays';
+import { calculateLeaveBalances } from '../utils/leaveBalances';
 import { ShiftRangeCalendar } from './ShiftRangeCalendar';
 import { useModalKeyboard } from '../utils/backButton';
 
@@ -102,7 +103,7 @@ function CustomDropdown<T extends string | number>({
 
     if (isOpen) {
       document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('touchstart', handleClickOutside);
+      document.addEventListener('touchstart', handleClickOutside, { passive: true });
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
@@ -229,10 +230,10 @@ export const DayTimelineRibbon: React.FC<{
 
           if (isHoliday) {
             bgClass = 'bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-xs border border-rose-400/30';
-            badgeLabel = 'Tatil';
+            badgeLabel = d.holidayDetail?.isHalfDay ? 'Arife' : 'Tatil';
             tooltipText = `${format(d.date, 'd MMMM yyyy, EEEE', { locale: dateLocale })} • ${
               d.holidayDetail?.name || 'Resmi Tatil'
-            }`;
+            }${d.holidayDetail?.isHalfDay ? ' (Yarım gün resmi tatil - 4857 s.K. gereği izinden düşmez)' : ''}`;
           } else if (isLeave) {
             bgClass = 'bg-gradient-to-b from-amber-500 to-amber-600 text-white shadow-xs border border-amber-400/30';
             badgeLabel = 'İzin';
@@ -305,6 +306,8 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
     setLeavePlanningExpandedCardId,
     setLeavePlanningCustomRange,
     showGlobalToast,
+    employmentStartDate,
+    annualLeaveEntitlement,
   } = useAppStore(
     useShallow((s) => ({
       setSelectedDate: s.setSelectedDate,
@@ -329,6 +332,8 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
       setLeavePlanningExpandedCardId: s.setLeavePlanningExpandedCardId,
       setLeavePlanningCustomRange: s.setLeavePlanningCustomRange,
       showGlobalToast: s.showGlobalToast,
+      employmentStartDate: s.employmentStartDate,
+      annualLeaveEntitlement: s.annualLeaveEntitlement,
     }))
   );
 
@@ -406,6 +411,18 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
 
   useModalKeyboard(isModalOpen, handleClose);
 
+  // Remaining leave quota for selected year
+  const leaveBalances = useMemo(
+    () =>
+      calculateLeaveBalances(
+        exceptions,
+        employmentStartDate,
+        annualLeaveEntitlement,
+        selectedYear
+      ),
+    [exceptions, employmentStartDate, annualLeaveEntitlement, selectedYear]
+  );
+
   // Generate smart opportunities only during the steps that display them
   const needsOpportunities = isModalOpen && (step === 'PERIOD_SELECT' || step === 'OPPORTUNITIES');
   const allOpportunities = useMemo(() => {
@@ -414,9 +431,9 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
       currentPattern,
       patternStartDate,
       selectedYear,
-      EMPTY_EXCEPTIONS
+      exceptions
     );
-  }, [needsOpportunities, currentPattern, patternStartDate, selectedYear]);
+  }, [needsOpportunities, currentPattern, patternStartDate, selectedYear, exceptions]);
 
   // Filter opportunities for selected period
   const periodOpportunities = useMemo(() => {
@@ -506,7 +523,10 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
   const heroOpportunity = useMemo(() => {
     if (periodOpportunities.length === 0) return null;
     return [...periodOpportunities].sort(
-      (a, b) => b.savedFreeDays - a.savedFreeDays || b.totalVacationDays - a.totalVacationDays
+      (a, b) =>
+        b.efficiencyMultiplier - a.efficiencyMultiplier ||
+        b.savedFreeDays - a.savedFreeDays ||
+        b.totalVacationDays - a.totalVacationDays
     )[0];
   }, [periodOpportunities]);
 
@@ -550,8 +570,33 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
   );
   const isManualSelectingEnd = Boolean(manualParsedStartDate && !customEndDateStr);
 
+  const confirmOverwriteIfNeeded = async (opp: LeaveOpportunity): Promise<boolean> => {
+    const leaveDateSet = new Set(
+      opp.breakdown
+        .filter((d) => d.date >= opp.formalStartDate && d.date <= opp.formalEndDate && d.isLeaveDeductible)
+        .map((d) => d.dateStr)
+    );
+    const conflicts = exceptions.filter(
+      (ex) =>
+        leaveDateSet.has(ex.date) &&
+        (ex.type === 'DUTY' || ex.type === 'SICK' || ex.type === 'EXCUSE')
+    );
+    if (conflicts.length === 0) return true;
+    const sampleNames = Array.from(new Set(conflicts.map((c) => c.name))).slice(0, 3).join(', ');
+    return useAppStore.getState().requestConfirm({
+      title: 'Mevcut Kayıtlar Üzerine Yazılsın mı?',
+      subtitle: `${conflicts.length} gün çakışma (${sampleNames})`,
+      message: 'Seçili izin tarihlerinde daha önce eklenmiş görev, rapor veya mazeret kaydı bulunuyor. Devam ederseniz bu günler yıllık izin ile değiştirilir.',
+      confirmLabel: 'Evet, Değiştir',
+      cancelLabel: 'Vazgeç',
+      variant: 'danger',
+    });
+  };
+
   const handleApplyOpportunity = async (opp: LeaveOpportunity) => {
     try {
+      const ok = await confirmOverwriteIfNeeded(opp);
+      if (!ok) return;
       await applyLeaveOpportunityToCalendar(opp);
       closeLeavePlanning();
       const msg = 'İzin günleri takviminize başarıyla eklendi! 🎉';
@@ -646,6 +691,8 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
         holidayNames: [],
         breakdown: finalAnalysis.breakdown,
       };
+      const ok = await confirmOverwriteIfNeeded(oppLike);
+      if (!ok) return;
       await applyLeaveOpportunityToCalendar(oppLike);
       closeLeavePlanning();
       const msg = customAnalysis.hasBoundaryAdjustment
@@ -925,7 +972,7 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
                   <div className="pt-2.5 border-t border-blue-500/15 dark:border-blue-500/20 flex items-center justify-between text-xs">
                     <div className="flex items-center space-x-1.5 text-slate-600 dark:text-slate-400 font-medium">
                       <Layers className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                      <span>1 veya 2 Shift (10 – 19 Gün Tatil)</span>
+                      <span>1 veya 2 Shift</span>
                     </div>
                     <div className="flex items-center space-x-1 font-black text-blue-600 dark:text-blue-400 group-hover:translate-x-1 transition-transform shrink-0">
                       <span className="hidden sm:inline">Fırsatları</span>
@@ -970,7 +1017,7 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
                   <div className="pt-2.5 border-t border-amber-500/15 dark:border-amber-500/20 flex items-center justify-between text-xs">
                     <div className="flex items-center space-x-1.5 text-slate-600 dark:text-slate-400 font-medium">
                       <Layers className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                      <span>1 Shift (10 Gün Tatil - Kural)</span>
+                      <span>1 Shift (Yaz Kuralı)</span>
                     </div>
                     <div className="flex items-center space-x-1 font-black text-amber-600 dark:text-amber-400 group-hover:translate-x-1 transition-transform shrink-0">
                       <span className="hidden sm:inline">Fırsatları</span>
@@ -1015,7 +1062,7 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
                   <div className="pt-2.5 border-t border-purple-500/15 dark:border-purple-500/20 flex items-center justify-between text-xs">
                     <div className="flex items-center space-x-1.5 text-slate-600 dark:text-slate-400 font-medium">
                       <Layers className="w-3.5 h-3.5 text-purple-500 shrink-0" />
-                      <span>1 veya 2 Shift (10 – 19 Gün Tatil)</span>
+                      <span>1 veya 2 Shift</span>
                     </div>
                     <div className="flex items-center space-x-1 font-black text-purple-600 dark:text-purple-400 group-hover:translate-x-1 transition-transform shrink-0">
                       <span className="hidden sm:inline">Fırsatları</span>
@@ -1060,10 +1107,10 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
                   options={[
                     { value: 'ALL', label: 'Tüm Shiftler', count: periodOpportunities.length },
                     ...(singleShiftCount > 0
-                      ? [{ value: 'SINGLE' as const, label: 'Tek Shift (10 Gün)', count: singleShiftCount }]
+                      ? [{ value: 'SINGLE' as const, label: 'Tek Shift', count: singleShiftCount }]
                       : []),
                     ...(selectedPeriod !== 'SUMMER' && doubleShiftCount > 0
-                      ? [{ value: 'DOUBLE' as const, label: 'Çift Shift (19 Gün)', count: doubleShiftCount }]
+                      ? [{ value: 'DOUBLE' as const, label: 'Çift Shift', count: doubleShiftCount }]
                       : []),
                     ...(bridgesCount > 0
                       ? [{ value: 'BRIDGES' as const, label: 'Bayram Köprüleri', count: bridgesCount }]
@@ -1208,6 +1255,16 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
                                     <span>Tatil</span>
                                   </span>
                                 )}
+                                {opp.isAppliedToCalendar && (
+                                  <span className="text-[9.5px] font-black px-1.5 py-0.2 rounded-md bg-emerald-600 text-white shrink-0">
+                                    Takvimde
+                                  </span>
+                                )}
+                                {opp.hasConflict && !opp.isAppliedToCalendar && (
+                                  <span className="text-[9.5px] font-black px-1.5 py-0.2 rounded-md bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30 shrink-0">
+                                    Çakışma
+                                  </span>
+                                )}
                               </div>
 
                               {/* Row 2: Dot-separated stats */}
@@ -1321,7 +1378,23 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
                                   </div>
                                 </div>
 
-                                {/* 3. Holiday Notice if present */}
+                                {/* 3. Holiday / Quota / Conflict Notices */}
+                                {opp.leaveDaysSpent > leaveBalances.remainingVacation && (
+                                  <div className="px-3.5 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs font-semibold flex items-center space-x-2">
+                                    <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                                    <span>
+                                      Kalan yıllık izin hakkınız <strong>{leaveBalances.remainingVacation} gün</strong>; bu plan <strong>{opp.leaveDaysSpent} gün</strong> gerektiriyor.
+                                    </span>
+                                  </div>
+                                )}
+                                {opp.hasConflict && (
+                                  <div className="px-3.5 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-800 dark:text-rose-200 text-xs font-semibold flex items-center space-x-2">
+                                    <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
+                                    <span>
+                                      Bu aralıkta takviminizde mevcut görev, rapor veya mazeret kaydı bulunuyor.
+                                    </span>
+                                  </div>
+                                )}
                                 {opp.holidayNames.length > 0 && (
                                   <div className="px-3.5 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-800 dark:text-rose-200 text-xs font-semibold flex items-center space-x-2.5">
                                     <Sparkles className="w-4 h-4 text-rose-500 shrink-0" />
@@ -1476,6 +1549,41 @@ export const LeavePlanningModal: React.FC<LeavePlanningModalProps> = (props) => 
                       </span>
                     </div>
                   </div>
+
+                  {/* Rule & Quota Warnings */}
+                  {(customAnalysis.warningMessage ||
+                    customAnalysis.summerWarning ||
+                    customAnalysis.leaveDaysSpent > leaveBalances.remainingVacation ||
+                    customAnalysis.periodMismatch) && (
+                    <div className="space-y-1.5">
+                      {customAnalysis.warningMessage && (
+                        <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-[11px] font-semibold flex items-start space-x-2">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                          <span>{customAnalysis.warningMessage}</span>
+                        </div>
+                      )}
+                      {customAnalysis.summerWarning && (
+                        <div className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-800 dark:text-rose-200 text-[11px] font-semibold flex items-start space-x-2">
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                          <span>{customAnalysis.summerWarning}</span>
+                        </div>
+                      )}
+                      {customAnalysis.periodMismatch && customAnalysis.periodInfoMessage && (
+                        <div className="px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-800 dark:text-blue-200 text-[11px] font-semibold flex items-start space-x-2">
+                          <AlertTriangle className="w-3.5 h-3.5 text-blue-500 shrink-0 mt-0.5" />
+                          <span>{customAnalysis.periodInfoMessage}</span>
+                        </div>
+                      )}
+                      {customAnalysis.leaveDaysSpent > leaveBalances.remainingVacation && (
+                        <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-[11px] font-semibold flex items-start space-x-2">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
+                          <span>
+                            Kalan yıllık izin hakkınız <strong>{leaveBalances.remainingVacation} gün</strong>; bu seçim <strong>{customAnalysis.leaveDaysSpent} gün</strong> harcıyor.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Day Timeline */}
                   <div>

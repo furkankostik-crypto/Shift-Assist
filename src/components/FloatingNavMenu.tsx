@@ -160,7 +160,7 @@ export const FloatingNavMenu: React.FC = () => {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.88, y: 16 }}
               transition={{ type: 'spring', damping: 25, stiffness: 350 }}
-              className="mb-3 w-[275px] sm:w-[300px] max-h-[calc(100dvh-var(--sat)-var(--sab)-5.5rem)] overflow-y-auto bg-card dark:bg-slate-900 border border-slate-200 dark:border-slate-700/85 ring-1 ring-black/5 dark:ring-white/10 rounded-3xl shadow-[0_16px_44px_-10px_rgba(15,23,42,0.28)] dark:shadow-[0_20px_52px_-10px_rgba(0,0,0,0.72)] p-2.5 pointer-events-auto"
+              className="mb-3 w-[310px] sm:w-[320px] max-h-[calc(100dvh-var(--sat)-var(--sab)-5.5rem)] overflow-y-auto bg-card dark:bg-slate-900 border border-slate-200 dark:border-slate-700/85 ring-1 ring-black/5 dark:ring-white/10 rounded-3xl shadow-[0_16px_44px_-10px_rgba(15,23,42,0.28)] dark:shadow-[0_20px_52px_-10px_rgba(0,0,0,0.72)] p-2.5 pointer-events-auto"
             >
               {/* Menu Header / Mini Banner */}
               <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between mb-2">
@@ -170,7 +170,7 @@ export const FloatingNavMenu: React.FC = () => {
                     Menü
                   </span>
                 </div>
-                <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500">
+                <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500">
                   {location.pathname === '/' ? 'Takvim Aktif' : 'Vardiya Takvimi'}
                 </span>
               </div>
@@ -195,18 +195,18 @@ export const FloatingNavMenu: React.FC = () => {
                         <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
                           {user.displayName || 'Vardiya Hesabım'}
                         </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                           {user.email}
                         </div>
                       </div>
                     </div>
-                    <span className="shrink-0 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <span className="shrink-0 text-[10.5px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                       Aktif
                     </span>
                   </div>
 
                   {/* Sync status text */}
-                  <div className="flex items-center space-x-1.5 text-[10px] text-slate-400 dark:text-slate-500 mt-1.5 px-0.5">
+                  <div className="flex items-center space-x-1.5 text-[11px] text-slate-400 dark:text-slate-500 mt-1.5 px-0.5">
                     <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                     <span className="truncate">
                       {syncStatus === 'syncing'
@@ -224,7 +224,7 @@ export const FloatingNavMenu: React.FC = () => {
                         type="button"
                         onClick={() => syncNow()}
                         disabled={syncStatus === 'syncing'}
-                        className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-primary-50 dark:bg-primary-950/50 text-primary-700 dark:text-primary-300 font-bold hover:bg-primary-100 dark:hover:bg-primary-900/60 transition-colors disabled:opacity-50 cursor-pointer text-[10px]"
+                        className="inline-flex items-center space-x-1 min-h-[40px] px-3 py-2 rounded-xl bg-primary-50 dark:bg-primary-950/50 text-primary-700 dark:text-primary-300 font-bold hover:bg-primary-100 dark:hover:bg-primary-900/60 transition-colors disabled:opacity-50 cursor-pointer text-[11px]"
                         title="Verileri buluta eşitle"
                       >
                         <RefreshCw className={`w-3 h-3 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
@@ -246,7 +246,7 @@ export const FloatingNavMenu: React.FC = () => {
                           }
                         }}
                         disabled={syncStatus === 'syncing'}
-                        className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg bg-slate-200/70 dark:bg-slate-700/70 text-slate-700 dark:text-slate-200 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 cursor-pointer text-[10px]"
+                        className="inline-flex items-center space-x-1 min-h-[40px] px-3 py-2 rounded-xl bg-slate-200/70 dark:bg-slate-700/70 text-slate-700 dark:text-slate-200 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 cursor-pointer text-[11px]"
                         title="Buluttaki yedeği geri yükle"
                       >
                         <Download className="w-3 h-3" />
@@ -268,7 +268,7 @@ export const FloatingNavMenu: React.FC = () => {
                           await logout();
                         }
                       }}
-                      className="inline-flex items-center space-x-1 px-2 py-1 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold transition-colors cursor-pointer text-[10px]"
+                      className="inline-flex items-center space-x-1 min-h-[40px] px-3 py-2 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-bold transition-colors cursor-pointer text-[11px]"
                       title="Oturumu kapat"
                     >
                       <LogOut className="w-3 h-3" />
@@ -286,7 +286,7 @@ export const FloatingNavMenu: React.FC = () => {
                       <div className="text-xs font-black text-slate-800 dark:text-slate-100 leading-tight">
                         Bulut Hesabı
                       </div>
-                      <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5">
                         Vardiyalarınızı güvenle yedekleyin
                       </p>
                     </div>
@@ -297,7 +297,7 @@ export const FloatingNavMenu: React.FC = () => {
                       setIsOpen(false);
                       openAuthModal('login');
                     }}
-                    className="w-full py-2 px-3 rounded-xl bg-primary-600 hover:bg-primary-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center space-x-1.5 transition-all shadow-xs cursor-pointer"
+                    className="w-full min-h-[44px] py-2.5 px-3 rounded-xl bg-primary-600 hover:bg-primary-700 active:scale-[0.98] text-white font-bold text-xs flex items-center justify-center space-x-1.5 transition-all shadow-xs cursor-pointer"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     <span>Giriş Yap / Kayıt Ol</span>
@@ -339,12 +339,12 @@ export const FloatingNavMenu: React.FC = () => {
                                 {item.label}
                               </span>
                               {item.badge && (
-                                <span className="text-[9px] font-black px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400">
+                                <span className="text-[10.5px] font-black px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400">
                                   {item.badge}
                                 </span>
                               )}
                             </div>
-                            <p className="text-[10px] font-medium text-slate-400 dark:text-slate-500 truncate">
+                            <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500 truncate">
                               {item.description}
                             </p>
                           </div>
@@ -372,7 +372,7 @@ export const FloatingNavMenu: React.FC = () => {
                       setIsOpen(false);
                       openGuide();
                     }}
-                    className="w-full flex items-center justify-between p-2 rounded-2xl bg-gradient-to-r from-indigo-50/80 to-purple-50/80 dark:from-indigo-950/40 dark:to-purple-950/40 hover:opacity-90 text-indigo-700 dark:text-indigo-300 transition-all cursor-pointer text-xs font-bold"
+                    className="w-full min-h-[44px] flex items-center justify-between p-2.5 rounded-2xl bg-gradient-to-r from-indigo-50/80 to-purple-50/80 dark:from-indigo-950/40 dark:to-purple-950/40 hover:opacity-90 text-indigo-700 dark:text-indigo-300 transition-all cursor-pointer text-xs font-bold"
                   >
                     <div className="flex items-center space-x-2">
                       <Download className="w-4 h-4 text-indigo-500 shrink-0" />
@@ -388,7 +388,7 @@ export const FloatingNavMenu: React.FC = () => {
                     setIsOpen(false);
                     setIsSetupModalOpen(true);
                   }}
-                  className="w-full flex items-center justify-between p-2 rounded-2xl bg-primary-50/60 dark:bg-primary-950/30 hover:bg-primary-100/70 dark:hover:bg-primary-900/40 text-primary-700 dark:text-primary-300 transition-all cursor-pointer text-xs font-bold"
+                  className="w-full min-h-[44px] flex items-center justify-between p-2.5 rounded-2xl bg-primary-50/60 dark:bg-primary-950/30 hover:bg-primary-100/70 dark:hover:bg-primary-900/40 text-primary-700 dark:text-primary-300 transition-all cursor-pointer text-xs font-bold"
                 >
                   <div className="flex items-center space-x-2">
                     <Sparkles className="w-4 h-4 text-primary-500 shrink-0" />
@@ -404,7 +404,7 @@ export const FloatingNavMenu: React.FC = () => {
                     setIsOpen(false);
                     setIsUpdateModalOpen(true);
                   }}
-                  className={`w-full flex items-center justify-between p-2 rounded-2xl transition-all cursor-pointer text-xs font-bold ${
+                  className={`w-full min-h-[44px] flex items-center justify-between p-2.5 rounded-2xl transition-all cursor-pointer text-xs font-bold ${
                     hasUpdate
                       ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 shadow-xs'
                       : 'bg-slate-100/70 dark:bg-slate-800/60 hover:bg-slate-200/80 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200'
@@ -423,7 +423,7 @@ export const FloatingNavMenu: React.FC = () => {
                     <span>Güncellemeleri Denetle</span>
                   </div>
                   <div className="flex items-center space-x-1">
-                    <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md ${
+                    <span className={`text-[10.5px] font-black px-1.5 py-0.5 rounded-md ${
                       hasUpdate
                         ? 'bg-amber-500 text-slate-950 font-black ring-1 ring-amber-300/60'
                         : 'bg-slate-200/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300'
@@ -436,7 +436,7 @@ export const FloatingNavMenu: React.FC = () => {
               </div>
 
               {/* Menu Version & Status Footer */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 mt-2 px-1 flex items-center justify-between text-[10px] text-slate-400 dark:text-slate-500">
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 mt-2 px-1 flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
                 <button
                   type="button"
                   onClick={() => {

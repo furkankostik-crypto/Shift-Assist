@@ -180,6 +180,7 @@ export const ShiftRangeCalendar: React.FC<ShiftRangeCalendarProps> = ({
 
       const exception = exceptionsMap.get(dayStr);
       const isSavedVacation = exception?.type === 'VACATION';
+      const isFlightDuty = exception?.type === 'DUTY' && exception?.shiftTypeId === 'st-flight-duty';
 
       const isRest = shiftDay?.type === 'REST' || exception?.type === 'SICK' || isSavedVacation;
       const shiftColor = exception
@@ -199,6 +200,7 @@ export const ShiftRangeCalendar: React.FC<ShiftRangeCalendarProps> = ({
         isOfficial,
         exception,
         isSavedVacation,
+        isFlightDuty,
         isRest,
         shiftColor,
         shiftName,
@@ -494,6 +496,7 @@ export const ShiftRangeCalendar: React.FC<ShiftRangeCalendarProps> = ({
             holidayDetail,
             isOfficial,
             isSavedVacation,
+            isFlightDuty,
             isRest,
             shiftColor,
             shiftName,
@@ -634,14 +637,28 @@ export const ShiftRangeCalendar: React.FC<ShiftRangeCalendarProps> = ({
                 </span>
 
                 {/* Holiday Badge, Free Span Pill, or Sunday inside selection */}
-                {holidayDetail ? (
+                {isFlightDuty ? (
+                  <span
+                    className="text-[7.5px] sm:text-[8px] font-black px-1 py-0.2 rounded-xs bg-sky-500/20 text-sky-700 dark:text-sky-300 truncate"
+                    title="Uçuş Görevi"
+                  >
+                    Uçuş
+                  </span>
+                ) : isSavedVacation && !holidayDetail ? (
+                  <span
+                    className="text-[8px] font-black px-1 py-0.2 rounded-xs bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                    title="Kayıtlı İzin"
+                  >
+                    İzinli
+                  </span>
+                ) : holidayDetail ? (
                   <span
                     className={`text-[8px] sm:text-[9px] font-black px-1 py-0.2 rounded-md truncate max-w-[50px] sm:max-w-[70px] ${
                       isOfficial
                         ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
                         : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
                     }`}
-                    title={`${holidayDetail.name}${isOfficial ? ' • Resmi Tatil (İzinden Düşmez)' : ''}`}
+                    title={`${holidayDetail.name}${isOfficial ? (holidayDetail.isHalfDay ? ' • Arife / Yarım Gün Resmi Tatil (İzinden Düşmez)' : ' • Resmi Tatil (İzinden Düşmez)') : ''}`}
                   >
                     {holidayDetail.shortName || 'Tatil'}
                   </span>
@@ -658,13 +675,6 @@ export const ShiftRangeCalendar: React.FC<ShiftRangeCalendarProps> = ({
                     title="Pazar Hafta Tatili (İzinden Düşmez)"
                   >
                     Pazar
-                  </span>
-                ) : isSavedVacation ? (
-                  <span
-                    className="text-[8px] font-black px-1 py-0.2 rounded-xs bg-amber-500/20 text-amber-700 dark:text-amber-300"
-                    title="Kayıtlı İzin"
-                  >
-                    İzinli
                   </span>
                 ) : null}
               </div>

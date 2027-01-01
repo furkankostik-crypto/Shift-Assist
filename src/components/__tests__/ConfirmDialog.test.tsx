@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -42,7 +42,9 @@ describe('ConfirmDialog', () => {
     });
 
     expect(result).toBe(true);
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
   });
 
   it('resolves false on Escape key', async () => {
@@ -66,6 +68,8 @@ describe('ConfirmDialog', () => {
     });
 
     expect(result).toBe(false);
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
   });
 });

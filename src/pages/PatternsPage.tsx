@@ -548,22 +548,24 @@ const PatternsPage = () => {
                               </div>
 
                               {isExpanded && (
-                                <div className="flex items-center space-x-1 shrink-0">
+                                <div className="flex items-center space-x-2 shrink-0">
                                   <button
                                     type="button"
                                     onClick={() => handleEditPattern(pattern)}
-                                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700/80 transition-colors cursor-pointer"
+                                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-700/70 text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700/80 transition-colors cursor-pointer touch-manipulation"
                                     title={t('edit')}
+                                    aria-label={t('edit')}
                                   >
-                                    <Edit2 className="w-4 h-4" />
+                                    <Edit2 className="w-4.5 h-4.5" />
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => handleDeletePattern(pattern)}
-                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors cursor-pointer"
+                                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-700/70 text-slate-400 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors cursor-pointer touch-manipulation"
                                     title={t('delete')}
+                                    aria-label={t('delete')}
                                   >
-                                    <Trash2 className="w-4 h-4" />
+                                    <Trash2 className="w-4.5 h-4.5" />
                                   </button>
                                 </div>
                               )}

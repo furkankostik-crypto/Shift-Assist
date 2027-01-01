@@ -40,14 +40,17 @@ describe('leavePlanner - Annual Leave Optimization Engine', () => {
       expect(isSummerDate(new Date(2026, 3, 10))).toBe(false);
 
       expect(isIntervalInSummer(new Date(2026, 4, 28), new Date(2026, 5, 5))).toBe(true);
+      expect(isIntervalInSummer(new Date(2026, 4, 15), new Date(2026, 8, 15))).toBe(true);
       expect(isIntervalInSummer(new Date(2026, 0, 1), new Date(2026, 1, 1))).toBe(false);
     });
   });
 
   describe('isDayLeaveDeductible (Turkish Labor Law & HR Rules)', () => {
-    it('should NOT deduct leave on official holidays', () => {
+    it('should NOT deduct leave on official holidays or eve (arife) days per Turkish Labor Law', () => {
       const bayram = new Date(2026, 3, 23); // 23 Nisan
+      const arife = new Date(2026, 9, 28); // 28 Ekim Arife (half-day official)
       expect(isDayLeaveDeductible(bayram)).toBe(false);
+      expect(isDayLeaveDeductible(arife)).toBe(false);
     });
 
     it('should NOT deduct leave on Sundays under any circumstance', () => {
@@ -246,6 +249,60 @@ describe('leavePlanner - Annual Leave Optimization Engine', () => {
         expect(opp.efficiencyMultiplier).toBeGreaterThanOrEqual(1.0);
         expect(opp.breakdown.length).toBe(opp.totalVacationDays);
       }
+
+      // Holiday bridges must retain HOLIDAY_BRIDGE category and priority
+      const holidayBridges = opportunities.filter((o) => o.category === 'HOLIDAY_BRIDGE');
+      expect(holidayBridges.length).toBeGreaterThan(0);
+      expect(holidayBridges.every((o) => o.isPriority)).toBe(true);
+    });
+
+    it('should support 8-day X team patterns (AX) with strictly 1-shift summer and 2-shift winter combos', () => {
+      const axPattern = createTeamPattern('AX');
+      const opportunities = generateLeaveOpportunities(axPattern, '2026-12-28', 2027);
+
+      expect(opportunities.length).toBeGreaterThan(0);
+      const summerOpps = opportunities.filter((o) => o.period === 'SUMMER');
+      expect(summerOpps.length).toBeGreaterThan(0);
+      expect(summerOpps.every((o) => o.shiftCount === 1)).toBe(true);
+
+      const winterTwoShifts = opportunities.filter((o) => o.period !== 'SUMMER' && o.shiftCount === 2);
+      expect(winterTwoShifts.length).toBeGreaterThan(0);
+      // 8-day cycle: 2 off + 6 work + 2 off + 6 work + 2 off = 18 total vacation days
+      expect(winterTwoShifts.some((o) => o.totalVacationDays >= 18)).toBe(true);
+    });
+
+    it('should flag isAppliedToCalendar and hasConflict from existing exceptions', () => {
+      const axPattern = createTeamPattern('AX');
+      const baseOpps = generateLeaveOpportunities(axPattern, '2026-12-28', 2027);
+      const sampleApplied = baseOpps[0];
+      const sampleConflict = baseOpps.find((o) => o.id !== sampleApplied.id)!;
+
+      const exceptions: ShiftException[] = [
+        ...sampleApplied.breakdown
+          .filter((d) => d.dayRole === 'LEAVE')
+          .map((d, i) => ({
+            id: `vac-${i}`,
+            date: d.dateStr,
+            type: 'VACATION' as const,
+            name: 'Yıllık İzin',
+            color: '#f59e0b',
+          })),
+        {
+          id: 'duty-conflict',
+          date: sampleConflict.breakdown.find((d) => d.dayRole === 'LEAVE')!.dateStr,
+          type: 'DUTY',
+          name: 'Uçuş Görevi',
+          color: '#0284c7',
+          shiftTypeId: FLIGHT_DUTY_SHIFT_TYPE_ID,
+        },
+      ];
+
+      const withExceptions = generateLeaveOpportunities(axPattern, '2026-12-28', 2027, exceptions);
+      const appliedResult = withExceptions.find((o) => o.id === sampleApplied.id);
+      const conflictResult = withExceptions.find((o) => o.id === sampleConflict.id);
+
+      expect(appliedResult?.isAppliedToCalendar).toBe(true);
+      expect(conflictResult?.hasConflict).toBe(true);
     });
   });
 

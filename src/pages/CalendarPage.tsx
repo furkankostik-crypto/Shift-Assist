@@ -525,7 +525,7 @@ const DayCell = React.memo(
               <div className="w-6 sm:w-8 h-1.5 sm:h-2 bg-slate-300/40 dark:bg-slate-700/50 rounded-full mx-auto" />
             ) : hasShift ? (
               shiftDisplayMode === 'both' ? (
-                <div className="font-black text-[9.5px] sm:text-[11px] text-white leading-none sm:leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.28)] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 max-w-full">
+                <div className="font-black text-[10.5px] sm:text-[11px] text-white leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.28)] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 max-w-full">
                   <ShiftIcon
                     icon={shiftIconName}
                     type={shiftDay?.type}
@@ -535,7 +535,7 @@ const DayCell = React.memo(
                   <span className="truncate max-w-full">{activeShiftName}</span>
                 </div>
               ) : shiftDisplayMode === 'text' ? (
-                <div className="font-black text-[10px] sm:text-xs text-white truncate leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.28)]">
+                <div className="font-black text-[11px] sm:text-xs text-white truncate leading-tight [text-shadow:0_1px_2px_rgba(0,0,0,0.28)]">
                   {activeShiftName}
                 </div>
               ) : shiftDisplayMode === 'icon' ? (
@@ -551,7 +551,7 @@ const DayCell = React.memo(
                 <div className="w-2 h-2 rounded-full bg-white/70 mx-auto" />
               )
             ) : isHoliday ? (
-              <div className="font-black text-[9px] sm:text-[10px] text-white leading-tight line-clamp-2 [text-shadow:0_1px_2px_rgba(0,0,0,0.28)] px-0.5">
+              <div className="font-black text-[10.5px] sm:text-[11px] text-white leading-tight line-clamp-2 [text-shadow:0_1px_2px_rgba(0,0,0,0.28)] px-0.5">
                 {holidayDetail?.shortName}
               </div>
             ) : null}
@@ -668,7 +668,7 @@ const DayCell = React.memo(
               shiftDisplayMode === 'both' ? (
                 <div
                   style={{ color: shiftColor }}
-                  className="font-extrabold text-[9.5px] sm:text-[11px] leading-none sm:leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 max-w-full"
+                  className="font-extrabold text-[10.5px] sm:text-[11px] leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 max-w-full"
                 >
                   <ShiftIcon
                     icon={shiftIconName}
@@ -681,7 +681,7 @@ const DayCell = React.memo(
               ) : shiftDisplayMode === 'text' ? (
                 <div
                   style={{ color: shiftColor }}
-                  className="font-extrabold text-[10px] sm:text-xs truncate leading-tight"
+                  className="font-extrabold text-[11px] sm:text-xs truncate leading-tight"
                 >
                   {activeShiftName}
                 </div>
@@ -703,7 +703,7 @@ const DayCell = React.memo(
             ) : isHoliday ? (
               <div
                 style={{ color: effectiveHolidayColor }}
-                className="font-extrabold text-[9px] sm:text-[10px] leading-tight line-clamp-2 px-0.5"
+                className="font-extrabold text-[10.5px] sm:text-[11px] leading-tight line-clamp-2 px-0.5"
               >
                 {holidayDetail?.shortName}
               </div>
@@ -802,7 +802,7 @@ const DayCell = React.memo(
               shiftDisplayMode === 'both' ? (
                 <div
                   style={{ color: shiftColor }}
-                  className="font-black text-[9.5px] sm:text-[11px] leading-none sm:leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 max-w-full"
+                  className="font-black text-[10.5px] sm:text-[11px] leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 max-w-full"
                 >
                   <ShiftIcon
                     icon={shiftIconName}
@@ -815,7 +815,7 @@ const DayCell = React.memo(
               ) : shiftDisplayMode === 'text' ? (
                 <div
                   style={{ color: shiftColor }}
-                  className="font-black text-[10px] sm:text-xs truncate leading-tight"
+                  className="font-black text-[11px] sm:text-xs truncate leading-tight"
                 >
                   {activeShiftName}
                 </div>
@@ -837,7 +837,7 @@ const DayCell = React.memo(
             ) : isHoliday ? (
               <div
                 style={{ color: effectiveHolidayColor }}
-                className="font-extrabold text-[9px] sm:text-[10px] leading-tight line-clamp-2 px-0.5"
+                className="font-extrabold text-[10.5px] sm:text-[11px] leading-tight line-clamp-2 px-0.5"
               >
                 {holidayDetail?.shortName}
               </div>
@@ -926,7 +926,7 @@ const DayCell = React.memo(
               shiftDisplayMode === 'both' ? (
                 <div
                   style={{ color: shiftColor }}
-                  className="font-extrabold text-[9.5px] sm:text-[10.5px] leading-none sm:leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1"
+                  className="font-extrabold text-[10.5px] sm:text-[11px] leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1"
                 >
                   <ShiftIcon
                     icon={shiftIconName}
@@ -939,7 +939,7 @@ const DayCell = React.memo(
               ) : shiftDisplayMode === 'text' ? (
                 <div
                   style={{ color: shiftColor }}
-                  className="font-extrabold text-[9px] sm:text-[10px] truncate leading-tight"
+                  className="font-extrabold text-[10.5px] sm:text-[11px] truncate leading-tight"
                 >
                   {activeShiftName}
                 </div>
@@ -961,7 +961,7 @@ const DayCell = React.memo(
             ) : isHoliday ? (
               <div
                 style={{ color: effectiveHolidayColor }}
-                className="font-extrabold text-[8.5px] sm:text-[9.5px] leading-tight line-clamp-2 px-0.5"
+                className="font-extrabold text-[10px] sm:text-[10.5px] leading-tight line-clamp-2 px-0.5"
               >
                 {holidayDetail?.shortName}
               </div>
@@ -1052,7 +1052,7 @@ const DayCell = React.memo(
             shiftDisplayMode === 'both' ? (
               <div
                 style={{ backgroundColor: shiftColor }}
-                className="py-0.5 px-1 rounded-lg sm:rounded-full text-white font-extrabold text-[9.5px] sm:text-[10px] text-center truncate flex items-center justify-center gap-0.5 max-w-full"
+                className="py-0.5 px-1 rounded-lg sm:rounded-full text-white font-extrabold text-[10.5px] sm:text-[11px] text-center truncate flex items-center justify-center gap-0.5 max-w-full"
               >
                 <ShiftIcon
                   icon={shiftIconName}
@@ -1065,7 +1065,7 @@ const DayCell = React.memo(
             ) : shiftDisplayMode === 'text' ? (
               <div
                 style={{ backgroundColor: shiftColor }}
-                className="py-0.5 px-1 rounded-full text-white font-extrabold text-[8px] sm:text-[9px] text-center truncate"
+                className="py-0.5 px-1 rounded-full text-white font-extrabold text-[10px] sm:text-[10.5px] text-center truncate"
               >
                 {activeShiftName}
               </div>
@@ -3484,7 +3484,7 @@ export const CalendarPage = () => {
           <button
             onClick={goToPreviousMonth}
             disabled={currentMonthIndex <= 0}
-            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-card/80 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
+            className="w-11 h-11 flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-card/80 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
             aria-label="Önceki Ay"
             title="Önceki Ay"
           >
@@ -3513,7 +3513,7 @@ export const CalendarPage = () => {
           <button
             onClick={goToNextMonth}
             disabled={currentMonthIndex >= months.length - 1}
-            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-card/80 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
+            className="w-11 h-11 flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-card/80 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
             aria-label="Sonraki Ay"
             title="Sonraki Ay"
           >
@@ -3537,7 +3537,7 @@ export const CalendarPage = () => {
           {currentPattern ? (
             <button
               onClick={() => setIsTeamSelectorOpen(true)}
-              className="min-h-[38px] sm:min-h-[40px] text-[11px] font-black px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-primary-50 dark:bg-slate-800 dark:hover:bg-primary-950/40 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 border border-slate-200/80 dark:border-slate-700/80 hover:border-primary-300 dark:hover:border-primary-700 transition-all flex items-center space-x-1 sm:space-x-1.5 shadow-2xs shrink-0 cursor-pointer active:scale-95 touch-manipulation"
+              className="min-h-[44px] text-xs font-black px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-primary-50 dark:bg-slate-800 dark:hover:bg-primary-950/40 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 border border-slate-200/80 dark:border-slate-700/80 hover:border-primary-300 dark:hover:border-primary-700 transition-all flex items-center space-x-1 sm:space-x-1.5 shadow-2xs shrink-0 cursor-pointer active:scale-95 touch-manipulation"
               title="Aktif Ekip / Düzen Değiştir"
               aria-label="Aktif Ekip / Düzen Değiştir"
             >
@@ -3555,7 +3555,7 @@ export const CalendarPage = () => {
           ) : (
             <button
               onClick={() => setIsTeamSelectorOpen(true)}
-              className="min-h-[38px] sm:min-h-[40px] text-[11px] font-black px-2.5 py-1.5 rounded-xl bg-primary-600 hover:bg-primary-500 text-white border border-primary-500 shadow-sm shadow-primary-600/25 transition-all flex items-center space-x-1 shrink-0 cursor-pointer active:scale-95 touch-manipulation"
+              className="min-h-[44px] text-xs font-black px-2.5 py-1.5 rounded-xl bg-primary-600 hover:bg-primary-500 text-white border border-primary-500 shadow-sm shadow-primary-600/25 transition-all flex items-center space-x-1 shrink-0 cursor-pointer active:scale-95 touch-manipulation"
               title="Ekip / Düzen Seç"
               aria-label="Ekip / Düzen Seç"
             >
@@ -3570,7 +3570,7 @@ export const CalendarPage = () => {
             onClick={handleShareMonthSchedule}
             title="Aylık Vardiya Kartını Paylaş"
             aria-label="Aylık Vardiya Kartını Paylaş"
-            className="min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center p-1.5 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-600 text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-400 shadow-xs transition-all active:scale-95 cursor-pointer touch-manipulation shrink-0"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center p-1.5 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-600 text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-400 shadow-xs transition-all active:scale-95 cursor-pointer touch-manipulation shrink-0"
           >
             <Share2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           </button>
@@ -3579,7 +3579,7 @@ export const CalendarPage = () => {
           <button
             onClick={() => setIsThemeModalOpen(true)}
             title={t('calendar_view_options', 'Görünüm Seçenekleri')}
-            className="min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 hover:border-primary-400 dark:hover:border-primary-600 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 shadow-xs transition-all active:scale-95 text-xs font-extrabold group cursor-pointer touch-manipulation shrink-0"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 hover:border-primary-400 dark:hover:border-primary-600 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 shadow-xs transition-all active:scale-95 text-xs font-extrabold group cursor-pointer touch-manipulation shrink-0"
           >
             <Palette className="w-4 h-4 text-primary-500 group-hover:rotate-12 transition-transform shrink-0" />
             <span className="hidden sm:inline">{t('calendar_view_button', 'Görünüm')}</span>

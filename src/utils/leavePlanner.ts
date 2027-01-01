@@ -6,6 +6,7 @@ import {
   endOfYear,
   eachDayOfInterval,
   isSunday,
+  startOfDay,
 } from 'date-fns';
 import { tr } from 'date-fns/locale';
 import { db, type ShiftPattern, type ShiftDay, type ShiftException } from '../db/db';
@@ -31,7 +32,7 @@ export const LEAVE_PERIODS_INFO: Record<LeavePeriod, LeavePeriodInfo> = {
     title: '1. Kış İzni',
     shortTitle: '1. Kış',
     monthsRange: 'Ocak - Mayıs',
-    shiftRule: '1 veya 2 Shift (10 - 19 Gün)',
+    shiftRule: '1 veya 2 Shift',
     allowedShifts: [1, 2],
     icon: '❄️',
   },
@@ -40,7 +41,7 @@ export const LEAVE_PERIODS_INFO: Record<LeavePeriod, LeavePeriodInfo> = {
     title: 'Yaz İzni',
     shortTitle: 'Yaz',
     monthsRange: 'Haziran - Ağustos',
-    shiftRule: '1 Shift (10 Gün)',
+    shiftRule: '1 Shift',
     allowedShifts: [1],
     icon: '☀️',
   },
@@ -49,7 +50,7 @@ export const LEAVE_PERIODS_INFO: Record<LeavePeriod, LeavePeriodInfo> = {
     title: '2. Kış İzni',
     shortTitle: '2. Kış',
     monthsRange: 'Eylül - Aralık',
-    shiftRule: '1 veya 2 Shift (10 - 19 Gün)',
+    shiftRule: '1 veya 2 Shift',
     allowedShifts: [1, 2],
     icon: '❄️',
   },
@@ -96,6 +97,7 @@ export interface LeaveOpportunity {
   holidayNames: string[];
   breakdown: DayBreakdown[];
   isAppliedToCalendar?: boolean;
+  hasConflict?: boolean;
 }
 
 export interface CustomLeaveAnalysis {
@@ -150,7 +152,15 @@ export function isSummerDate(date: Date): boolean {
  * Checks if a date interval touches summer months
  */
 export function isIntervalInSummer(start: Date, end: Date): boolean {
-  return isSummerDate(start) || isSummerDate(end);
+  const s = startOfDay(start);
+  const e = startOfDay(end);
+  if (s > e) return isSummerDate(s) || isSummerDate(e);
+  let curr = s;
+  while (curr <= e) {
+    if (isSummerDate(curr)) return true;
+    curr = addDays(curr, 1);
+  }
+  return false;
 }
 
 /**
@@ -302,8 +312,8 @@ export function adjustLeaveBoundaries(
   _pattern?: ShiftPattern | null,
   _patternStartDate?: string
 ): { formalStart: Date; formalEnd: Date; adjusted: boolean } {
-  let formalStart = new Date(startDate);
-  let formalEnd = new Date(endDate);
+  let formalStart = startOfDay(startDate);
+  let formalEnd = startOfDay(endDate);
   let adjusted = false;
 
   // 1. Adjust Start Date: Senelik izin Pazar veya Resmi Tatilde başlatılamaz; önceki güne uzatılır.
@@ -396,11 +406,14 @@ export function generateLeaveOpportunities(
   const yearEnd = endOfYear(new Date(year, 11, 31));
   const allDaysInYear = eachDayOfInterval({ start: yearStart, end: yearEnd });
 
-  // Map of existing vacation exceptions
+  // Map of existing vacation & non-vacation exceptions (for applied/conflict badges)
   const vacationMap = new Set<string>();
+  const nonVacationExceptionDates = new Set<string>();
   for (const ex of existingExceptions) {
     if (ex.type === 'VACATION') {
       vacationMap.add(ex.date);
+    } else if (ex.type === 'DUTY' || ex.type === 'SICK' || ex.type === 'EXCUSE') {
+      nonVacationExceptionDates.add(ex.date);
     }
   }
 
@@ -506,10 +519,11 @@ export function generateLeaveOpportunities(
     const efficiencyMultiplier = Number((totalVacationDays / leaveDaysSpent).toFixed(1));
     const savedFreeDays = totalVacationDays - leaveDaysSpent;
 
-    // Check if fully applied in calendar exceptions
-    const isAppliedToCalendar = breakdown
-      .filter((d) => d.dayRole === 'LEAVE')
-      .every((d) => vacationMap.has(d.dateStr));
+    // Check if fully applied in calendar exceptions or overlaps non-vacation records
+    const formalLeaveDays = breakdown.filter((d) => d.dayRole === 'LEAVE');
+    const isAppliedToCalendar =
+      formalLeaveDays.length > 0 && formalLeaveDays.every((d) => vacationMap.has(d.dateStr));
+    const hasConflict = formalLeaveDays.some((d) => nonVacationExceptionDates.has(d.dateStr));
 
     opportunities.push({
       id: `opp_${key}`,
@@ -535,12 +549,46 @@ export function generateLeaveOpportunities(
       holidayNames: Array.from(holidayNamesSet),
       breakdown,
       isAppliedToCalendar,
+      hasConflict,
     });
 
     processedKeys.add(key);
   };
 
-  // 2. Scenario A: Single Shift Block Leaves (1 Shift) for all 3 periods
+  // 2. Scenario B: Holiday Bridges (1 Shift) registered FIRST so they keep HOLIDAY_BRIDGE category & priority
+  for (const day of allDaysInYear) {
+    const holiday = getHolidayDetail(day);
+    if (!holiday || !holiday.isOfficial) continue;
+
+    const windowStart = subDays(day, 5);
+    const windowEnd = addDays(day, 5);
+
+    const relevantBlocks = workBlocks.filter(
+      (b) => b.startDate <= windowEnd && b.endDate >= windowStart
+    );
+
+    for (const b of relevantBlocks) {
+      const period = getLeavePeriod(b.startDate);
+      const isSummer = period === 'SUMMER';
+      const periodShort = LEAVE_PERIODS_INFO[period].shortTitle;
+      const title = isSummer
+        ? `☀️ ${holiday.name} Yaz Köprüsü`
+        : `🕌 ${holiday.name} • ${periodShort} Köprüsü`;
+      registerOpportunity(
+        b.startDate,
+        b.endDate,
+        title,
+        'HOLIDAY_BRIDGE',
+        1,
+        period,
+        isSummer,
+        true,
+        isSummer ? '☀️ Yaz Bayram Köprüsü' : `🕌 ${periodShort} Bayram Köprüsü`
+      );
+    }
+  }
+
+  // 3. Scenario A: Single Shift Block Leaves (1 Shift) for remaining work blocks
   for (const block of workBlocks) {
     const blockMonth = format(block.startDate, 'MMMM', { locale: tr });
     const period = getLeavePeriod(block.startDate);
@@ -586,39 +634,6 @@ export function generateLeaveOpportunities(
         false,
         false,
         '❄️ 2. Kış İzni (1 Shift)'
-      );
-    }
-  }
-
-  // 3. Scenario B: Holiday Bridges (1 Shift) categorized into their respective periods
-  for (const day of allDaysInYear) {
-    const holiday = getHolidayDetail(day);
-    if (!holiday || !holiday.isOfficial) continue;
-
-    const windowStart = subDays(day, 5);
-    const windowEnd = addDays(day, 5);
-
-    const relevantBlocks = workBlocks.filter(
-      (b) => b.startDate <= windowEnd && b.endDate >= windowStart
-    );
-
-    for (const b of relevantBlocks) {
-      const period = getLeavePeriod(b.startDate);
-      const isSummer = period === 'SUMMER';
-      const periodShort = LEAVE_PERIODS_INFO[period].shortTitle;
-      const title = isSummer
-        ? `☀️ ${holiday.name} Yaz Köprüsü`
-        : `🕌 ${holiday.name} • ${periodShort} Köprüsü`;
-      registerOpportunity(
-        b.startDate,
-        b.endDate,
-        title,
-        'HOLIDAY_BRIDGE',
-        1,
-        period,
-        isSummer,
-        true,
-        isSummer ? '☀️ Yaz Bayram Köprüsü' : `🕌 ${periodShort} Bayram Köprüsü`
       );
     }
   }
@@ -685,9 +700,11 @@ export function generateLeaveOpportunities(
 export function calculateCustomLeavePlan(
   pattern: ShiftPattern | null,
   patternStartDate: string,
-  startDate: Date,
-  endDate: Date
+  rawStartDate: Date,
+  rawEndDate: Date
 ): CustomLeaveAnalysis {
+  const startDate = startOfDay(rawStartDate);
+  const endDate = startOfDay(rawEndDate);
   let warningMessage: string | undefined;
   let summerWarning: string | undefined;
   let periodInfoMessage: string | undefined;
