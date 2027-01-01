@@ -975,3 +975,132 @@ export function groupVacationBlocks(exceptions: ShiftException[]): VacationBlock
 
   return blocks;
 }
+
+export const FLIGHT_DUTY_SHIFT_TYPE_ID = 'st-flight-duty';
+export const FLIGHT_DUTY_COLOR = '#0284c7';
+export const FLIGHT_DUTY_DEFAULT_NAME = 'Uçuş Görevi';
+
+export type FlightDutyDuration = '15D' | '1M' | 'CUSTOM';
+
+export interface FlightDutyBlock {
+  startDate: string;
+  endDate: string;
+  dates: string[];
+  name: string;
+  dayCount: number;
+}
+
+export function isFlightDutyException(ex?: ShiftException | null): boolean {
+  return Boolean(ex && ex.type === 'DUTY' && ex.shiftTypeId === FLIGHT_DUTY_SHIFT_TYPE_ID);
+}
+
+export function computeFlightDutyEndDate(
+  startDateStr: string,
+  duration: '15D' | '1M'
+): string {
+  const [y, m, d] = startDateStr.split('-').map(Number);
+  const start = new Date(y, m - 1, d);
+  if (isNaN(start.getTime())) return startDateStr;
+  if (duration === '15D') {
+    return formatToFullDateFast(addDays(start, 14));
+  }
+  const nextMonthSameDay = new Date(y, m, d);
+  return formatToFullDateFast(subDays(nextMonthSameDay, 1));
+}
+
+export async function applyFlightDutyToCalendar(
+  startDateStr: string,
+  endDateStr: string,
+  note?: string
+): Promise<number> {
+  const [sy, sm, sd] = startDateStr.split('-').map(Number);
+  const [ey, em, ed] = endDateStr.split('-').map(Number);
+  const start = new Date(sy, sm - 1, sd);
+  const end = new Date(ey, em - 1, ed);
+  if (isNaN(start.getTime()) || isNaN(end.getTime()) || end < start) {
+    throw new Error('Geçersiz tarih aralığı');
+  }
+
+  const days = eachDayOfInterval({ start, end });
+  const name = note?.trim() || FLIGHT_DUTY_DEFAULT_NAME;
+
+  await db.transaction('rw', db.exceptions, async () => {
+    for (const day of days) {
+      const dateStr = formatToFullDateFast(day);
+      await db.exceptions.where('date').equals(dateStr).delete();
+      await db.exceptions.add({
+        id: `ex-flight-${dateStr}`,
+        date: dateStr,
+        type: 'DUTY',
+        name,
+        color: FLIGHT_DUTY_COLOR,
+        weight: 1,
+        shiftTypeId: FLIGHT_DUTY_SHIFT_TYPE_ID,
+      });
+    }
+  });
+  triggerAutoSync();
+  return days.length;
+}
+
+export async function removeFlightDutyBlock(dates: string[]): Promise<void> {
+  await db.transaction('rw', db.exceptions, async () => {
+    for (const dateStr of dates) {
+      await db.exceptions
+        .where('date')
+        .equals(dateStr)
+        .filter((e) => isFlightDutyException(e))
+        .delete();
+    }
+  });
+  triggerAutoSync();
+}
+
+export function groupFlightDutyBlocks(exceptions: ShiftException[]): FlightDutyBlock[] {
+  const byDate = new Map<string, ShiftException>();
+  for (const ex of exceptions) {
+    if (isFlightDutyException(ex)) {
+      byDate.set(ex.date, ex);
+    }
+  }
+  const sortedDates = Array.from(byDate.keys()).sort();
+  if (sortedDates.length === 0) return [];
+
+  const toUtcDay = (ds: string) => {
+    const [y, m, d] = ds.split('-').map(Number);
+    return Math.round(Date.UTC(y, m - 1, d) / 86400000);
+  };
+
+  const blocks: FlightDutyBlock[] = [];
+  let currentDates: string[] = [sortedDates[0]];
+  let currentName = byDate.get(sortedDates[0])?.name || FLIGHT_DUTY_DEFAULT_NAME;
+
+  for (let i = 1; i < sortedDates.length; i++) {
+    const prevStr = currentDates[currentDates.length - 1];
+    const nextStr = sortedDates[i];
+    const nextName = byDate.get(nextStr)?.name || FLIGHT_DUTY_DEFAULT_NAME;
+    if (toUtcDay(nextStr) - toUtcDay(prevStr) === 1 && nextName === currentName) {
+      currentDates.push(nextStr);
+    } else {
+      blocks.push({
+        startDate: currentDates[0],
+        endDate: currentDates[currentDates.length - 1],
+        dates: currentDates,
+        name: currentName,
+        dayCount: currentDates.length,
+      });
+      currentDates = [nextStr];
+      currentName = nextName;
+    }
+  }
+
+  blocks.push({
+    startDate: currentDates[0],
+    endDate: currentDates[currentDates.length - 1],
+    dates: currentDates,
+    name: currentName,
+    dayCount: currentDates.length,
+  });
+
+  return blocks;
+}

@@ -37,6 +37,7 @@ import {
   Share2,
   AlarmClock,
   ArrowLeftRight,
+  Plane,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAppStore, type HolidayHighlight } from '../store/useAppStore';
@@ -71,6 +72,7 @@ import {
   isOfficialHoliday,
   findPrecedingOffDays,
   findSucceedingOffDays,
+  isFlightDutyException,
 } from '../utils/leavePlanner';
 import { getShiftIconComponent, ShiftIcon } from '../utils/shiftIcons';
 import { type CalendarThemeId, type ShiftDisplayMode } from '../utils/calendarThemes';
@@ -138,6 +140,9 @@ function getShiftVisualProps(
     };
   }
   if (exceptionType === 'DUTY') {
+    if (shiftIcon === 'Plane' || shiftName?.toLowerCase().includes('uçuş')) {
+      return { icon: Plane, isRest: false, label: shiftName || 'Uçuş Görevi' };
+    }
     return { icon: Briefcase, isRest: false, label: 'Görev' };
   }
   if (exceptionType === 'OTHER') {
@@ -305,7 +310,9 @@ const DayCell = React.memo(
       : exception?.type === 'EXCUSE'
       ? 'CalendarCheck'
       : exception?.type === 'DUTY'
-      ? shiftDay?.icon || 'Briefcase'
+      ? isFlightDutyException(exception)
+        ? 'Plane'
+        : shiftDay?.icon || 'Briefcase'
       : exception?.type === 'OTHER'
       ? 'Sparkles'
       : shiftDay?.icon;
@@ -1309,6 +1316,7 @@ interface SelectedDayDetailCardProps {
   onRemoveQuickException: () => void;
   onRemoveVacationBlock?: (formalStartDateStr: string, formalEndDateStr: string) => void;
   onSetShiftAlarm?: (shiftName: string, startTime: string, endTime?: string) => void;
+  onOpenFlightDuty?: (dateStr: string) => void;
 }
 
 const SelectedDayDetailCard = React.memo(
@@ -1343,6 +1351,7 @@ const SelectedDayDetailCard = React.memo(
     onRemoveQuickException,
     onRemoveVacationBlock,
     onSetShiftAlarm,
+    onOpenFlightDuty,
   }: SelectedDayDetailCardProps) => {
     const isSidebar = variant === 'sidebar';
     const isToday = selectedDateStr === todayStr;
@@ -1372,6 +1381,9 @@ const SelectedDayDetailCard = React.memo(
 
     const activeWorkShiftForAlarm = React.useMemo(() => {
       if (selectedException && selectedException.type !== 'DUTY' && selectedException.type !== 'OTHER') {
+        return null;
+      }
+      if (isFlightDutyException(selectedException)) {
         return null;
       }
       // Do not fall back to base shift hours if a DUTY exception references a deleted shift type
@@ -1625,7 +1637,10 @@ const SelectedDayDetailCard = React.memo(
                         ) : selectedException.type === 'EXCUSE' ? (
                           <ShiftIcon icon={customExcuseIcon || 'CalendarCheck'} className="w-4 h-4 text-white" />
                         ) : selectedException.type === 'DUTY' ? (
-                          <ShiftIcon icon={selectedShift?.icon || 'Briefcase'} className="w-4 h-4 text-white" />
+                          <ShiftIcon
+                            icon={isFlightDutyException(selectedException) ? 'Plane' : (selectedShift?.icon || 'Briefcase')}
+                            className="w-4 h-4 text-white"
+                          />
                         ) : (
                           <Sparkles className="w-4 h-4" />
                         )}
@@ -1740,7 +1755,7 @@ const SelectedDayDetailCard = React.memo(
                 {/* Global Action Buttons for Days without Exceptions */}
                 {!selectedException && (
                   <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="grid grid-cols-2 gap-2">
                       <button
                         onClick={() => onAddQuickException('VACATION')}
                         style={{
@@ -1748,20 +1763,37 @@ const SelectedDayDetailCard = React.memo(
                           color: customVacationColor,
                           borderColor: `${customVacationColor}40`,
                         }}
-                        className="px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
+                        className="w-full py-2.5 px-2.5 rounded-xl border text-xs font-extrabold transition-transform active:scale-95 flex items-center justify-center space-x-1.5 cursor-pointer touch-manipulation"
                         title="Bu güne senelik izin ekle"
                       >
-                        <ShiftIcon icon={customVacationIcon} className="w-3.5 h-3.5" />
-                        <span>+ İzin</span>
+                        <ShiftIcon icon={customVacationIcon} className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">İzin</span>
                       </button>
 
                       <button
                         onClick={() => onAddQuickException('SICK')}
-                        className="px-2.5 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 border border-rose-200/80 dark:border-rose-800 text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
+                        className="w-full py-2.5 px-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 border border-rose-200/80 dark:border-rose-800 text-xs font-extrabold transition-transform active:scale-95 flex items-center justify-center space-x-1.5 cursor-pointer touch-manipulation"
                         title="Bu güne rapor ekle"
                       >
-                        <HeartPulse className="w-3.5 h-3.5" />
-                        <span>+ Rapor</span>
+                        <HeartPulse className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Rapor</span>
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          setShowExcuseOptions((v) => !v);
+                          setShowSpecialInput(false);
+                          setShowDutyOptions(false);
+                        }}
+                        className={`w-full py-2.5 px-2.5 rounded-xl border text-xs font-extrabold transition-transform active:scale-95 flex items-center justify-center space-x-1.5 cursor-pointer touch-manipulation ${
+                          showExcuseOptions
+                            ? 'bg-cyan-600 text-white border-cyan-600'
+                            : 'bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 border-cyan-200/80 dark:border-cyan-800'
+                        }`}
+                        title="Bu güne mazeret izni ekle"
+                      >
+                        <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Mazeret</span>
                       </button>
 
                       <button
@@ -1770,12 +1802,32 @@ const SelectedDayDetailCard = React.memo(
                           setShowDutyOptions(false);
                           setShowExcuseOptions(false);
                         }}
-                        className="px-2.5 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 border border-purple-200/80 dark:border-purple-800 text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
+                        className={`w-full py-2.5 px-2.5 rounded-xl border text-xs font-extrabold transition-transform active:scale-95 flex items-center justify-center space-x-1.5 cursor-pointer touch-manipulation ${
+                          showSpecialInput
+                            ? 'bg-purple-600 text-white border-purple-600'
+                            : 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 border-purple-200/80 dark:border-purple-800'
+                        }`}
                         title="Bu güne özel gün / yıldönümü ekle"
                       >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>+ Özel Gün</span>
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Özel Gün</span>
                       </button>
+
+                      {onOpenFlightDuty && (
+                        <button
+                          onClick={() => {
+                            onOpenFlightDuty(selectedDateStr);
+                            onClose();
+                          }}
+                          className={`w-full py-2.5 px-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 hover:bg-sky-100 border border-sky-200/80 dark:border-sky-800 text-xs font-extrabold transition-transform active:scale-95 flex items-center justify-center space-x-1.5 cursor-pointer touch-manipulation ${
+                            workShiftTypes.length === 0 ? 'col-span-2' : ''
+                          }`}
+                          title="Bu günden başlayan uçuş görevi ekle"
+                        >
+                          <Plane className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">Uçuş Görevi</span>
+                        </button>
+                      )}
 
                       {workShiftTypes.length > 0 && (
                         <button
@@ -1784,52 +1836,42 @@ const SelectedDayDetailCard = React.memo(
                             setShowSpecialInput(false);
                             setShowExcuseOptions(false);
                           }}
-                          className="px-2.5 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 border border-blue-200/80 dark:border-blue-800 text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
+                          className={`w-full py-2.5 px-2.5 rounded-xl border text-xs font-extrabold transition-transform active:scale-95 flex items-center justify-center space-x-1.5 cursor-pointer touch-manipulation ${
+                            showDutyOptions
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 border-blue-200/80 dark:border-blue-800'
+                          }`}
                           title="Tek günlük vardiya değişimi veya ek mesai ekle"
                         >
-                          <ArrowLeftRight className="w-3.5 h-3.5" />
-                          <span>+ Mesai / Değiştir</span>
-                        </button>
-                      )}
-
-                      {showExcuseOptions ? (
-                        <div className="flex items-center space-x-1 bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200/80 dark:border-cyan-800 rounded-xl p-0.5 animate-in slide-in-from-right-4">
-                          <button
-                            onClick={() => { onAddQuickException('EXCUSE', 1); setShowExcuseOptions(false); }}
-                            className="px-2 py-1 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-[10px] font-bold transition-colors cursor-pointer touch-manipulation"
-                          >
-                            Tam Gün
-                          </button>
-                          <div className="w-px h-3 bg-cyan-200 dark:bg-cyan-800" />
-                          <button
-                            onClick={() => { onAddQuickException('EXCUSE', 0.5); setShowExcuseOptions(false); }}
-                            className="px-2 py-1 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-[10px] font-bold transition-colors cursor-pointer touch-manipulation"
-                          >
-                            Yarım
-                          </button>
-                          <div className="w-px h-3 bg-cyan-200 dark:bg-cyan-800" />
-                          <button
-                            onClick={() => { onAddQuickException('EXCUSE', 0.25); setShowExcuseOptions(false); }}
-                            className="px-2 py-1 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-[10px] font-bold transition-colors cursor-pointer touch-manipulation"
-                          >
-                            Saatlik
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => {
-                            setShowExcuseOptions(true);
-                            setShowSpecialInput(false);
-                            setShowDutyOptions(false);
-                          }}
-                          className="px-2.5 py-1.5 rounded-xl bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 border border-cyan-200/80 dark:border-cyan-800 text-[11px] font-extrabold transition-transform active:scale-95 flex items-center space-x-1 cursor-pointer touch-manipulation"
-                          title="Bu güne mazeret izni ekle"
-                        >
-                          <CalendarCheck className="w-3.5 h-3.5" />
-                          <span>+ Mazeret</span>
+                          <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">Mesai / Değiştir</span>
                         </button>
                       )}
                     </div>
+
+                    {/* Inline Excuse Duration Picker */}
+                    {showExcuseOptions && (
+                      <div className="grid grid-cols-3 gap-1.5 bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200/80 dark:border-cyan-800 rounded-xl p-1 animate-in fade-in">
+                        <button
+                          onClick={() => { onAddQuickException('EXCUSE', 1); setShowExcuseOptions(false); }}
+                          className="py-1.5 px-2 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-xs font-bold transition-colors cursor-pointer touch-manipulation"
+                        >
+                          Tam Gün
+                        </button>
+                        <button
+                          onClick={() => { onAddQuickException('EXCUSE', 0.5); setShowExcuseOptions(false); }}
+                          className="py-1.5 px-2 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-xs font-bold transition-colors cursor-pointer touch-manipulation"
+                        >
+                          Yarım Gün
+                        </button>
+                        <button
+                          onClick={() => { onAddQuickException('EXCUSE', 0.25); setShowExcuseOptions(false); }}
+                          className="py-1.5 px-2 rounded-lg hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 text-xs font-bold transition-colors cursor-pointer touch-manipulation"
+                        >
+                          Saatlik
+                        </button>
+                      </div>
+                    )}
 
                     {/* Inline Special Day / Note Input (replaces blocking window.prompt) */}
                     {showSpecialInput && (
@@ -1952,6 +1994,7 @@ export const CalendarPage = () => {
     clearHolidayHighlight,
     alarmLeadMinutes,
     theme,
+    openFlightDutyModal,
   } = useAppStore(
     useShallow((state) => ({
       calendarTheme: state.calendarTheme,
@@ -1970,6 +2013,7 @@ export const CalendarPage = () => {
       clearHolidayHighlight: state.clearHolidayHighlight,
       alarmLeadMinutes: state.alarmLeadMinutes,
       theme: state.theme,
+      openFlightDutyModal: state.openFlightDutyModal,
     }))
   );
 
@@ -3066,7 +3110,7 @@ export const CalendarPage = () => {
             selectedException?.name || selectedShift?.name,
             selectedShift?.type,
             selectedException?.type || (selectedLeaveVisual ? 'VACATION' : undefined),
-            selectedShift?.icon,
+            isFlightDutyException(selectedException) ? 'Plane' : selectedShift?.icon,
             customVacationIcon,
             customSickIcon
           )
@@ -3901,6 +3945,7 @@ export const CalendarPage = () => {
           onRemoveQuickException={handleRemoveQuickException}
           onRemoveVacationBlock={handleRemoveVacationBlock}
           onSetShiftAlarm={handleSetShiftAlarm}
+          onOpenFlightDuty={openFlightDutyModal}
         />
       </div>
 
@@ -3965,6 +4010,7 @@ export const CalendarPage = () => {
           onRemoveQuickException={handleRemoveQuickException}
           onRemoveVacationBlock={handleRemoveVacationBlock}
           onSetShiftAlarm={handleSetShiftAlarm}
+          onOpenFlightDuty={openFlightDutyModal}
         />
 
         <div className="bg-card dark:bg-slate-900 rounded-3xl p-4 border border-slate-200/90 dark:border-slate-800 shadow-sm space-y-3">

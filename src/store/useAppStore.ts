@@ -120,6 +120,11 @@ interface AppState {
   holidayHighlight: HolidayHighlight | null;
   setHolidayHighlight: (highlight: HolidayHighlight | null) => void;
   clearHolidayHighlight: () => void;
+  // Flight duty modal state
+  isFlightDutyModalOpen: boolean;
+  flightDutyInitialDate: string | null;
+  openFlightDutyModal: (initialDateStr?: string) => void;
+  closeFlightDutyModal: () => void;
 }
 
 let globalToastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -174,6 +179,18 @@ export const useAppStore = create<AppState>()(
       holidayHighlight: null,
       setHolidayHighlight: (holidayHighlight) => set({ holidayHighlight }),
       clearHolidayHighlight: () => set({ holidayHighlight: null }),
+      isFlightDutyModalOpen: false,
+      flightDutyInitialDate: null,
+      openFlightDutyModal: (initialDateStr) =>
+        set({
+          isFlightDutyModalOpen: true,
+          flightDutyInitialDate: initialDateStr ?? null,
+        }),
+      closeFlightDutyModal: () =>
+        set({
+          isFlightDutyModalOpen: false,
+          flightDutyInitialDate: null,
+        }),
       isDayDetailOpen: false,
       setIsDayDetailOpen: (isDayDetailOpen) => set({ isDayDetailOpen }),
       hasCompletedSetup: false,

@@ -8,6 +8,10 @@ import {
   generateLeaveOpportunities,
   calculateCustomLeavePlan,
   groupVacationBlocks,
+  computeFlightDutyEndDate,
+  groupFlightDutyBlocks,
+  isFlightDutyException,
+  FLIGHT_DUTY_SHIFT_TYPE_ID,
 } from '../leavePlanner';
 import { createTeamPattern, type ShiftPattern, type ShiftException } from '../../db/db';
 
@@ -348,6 +352,32 @@ describe('leavePlanner - Annual Leave Optimization Engine', () => {
         dates: ['2026-04-22', '2026-04-24'],
         daysSpent: 2,
       });
+    });
+  });
+
+  describe('flightDuty helpers', () => {
+    it('computes 15-day and 1-month end dates accurately', () => {
+      expect(computeFlightDutyEndDate('2027-01-01', '15D')).toBe('2027-01-15');
+      expect(computeFlightDutyEndDate('2027-01-01', '1M')).toBe('2027-01-31');
+      expect(computeFlightDutyEndDate('2027-02-01', '1M')).toBe('2027-02-28');
+    });
+
+    it('identifies and groups contiguous flight duty blocks by name', () => {
+      const exceptions: ShiftException[] = [
+        { id: 'f1', date: '2027-01-01', type: 'DUTY', name: 'Uçuş Görevi', color: '#0284c7', shiftTypeId: FLIGHT_DUTY_SHIFT_TYPE_ID },
+        { id: 'f2', date: '2027-01-02', type: 'DUTY', name: 'Uçuş Görevi', color: '#0284c7', shiftTypeId: FLIGHT_DUTY_SHIFT_TYPE_ID },
+        { id: 'f3', date: '2027-01-03', type: 'DUTY', name: 'Dış Hat', color: '#0284c7', shiftTypeId: FLIGHT_DUTY_SHIFT_TYPE_ID },
+        { id: 'f4', date: '2027-01-10', type: 'DUTY', name: 'Uçuş Görevi', color: '#0284c7', shiftTypeId: FLIGHT_DUTY_SHIFT_TYPE_ID },
+        { id: 'd1', date: '2027-01-04', type: 'DUTY', name: 'Sabah', color: '#3b82f6', shiftTypeId: 'st-morning' },
+      ];
+      expect(isFlightDutyException(exceptions[0])).toBe(true);
+      expect(isFlightDutyException(exceptions[4])).toBe(false);
+
+      const blocks = groupFlightDutyBlocks(exceptions);
+      expect(blocks).toHaveLength(3);
+      expect(blocks[0]).toMatchObject({ startDate: '2027-01-01', endDate: '2027-01-02', name: 'Uçuş Görevi', dayCount: 2 });
+      expect(blocks[1]).toMatchObject({ startDate: '2027-01-03', endDate: '2027-01-03', name: 'Dış Hat', dayCount: 1 });
+      expect(blocks[2]).toMatchObject({ startDate: '2027-01-10', endDate: '2027-01-10', name: 'Uçuş Görevi', dayCount: 1 });
     });
   });
 });

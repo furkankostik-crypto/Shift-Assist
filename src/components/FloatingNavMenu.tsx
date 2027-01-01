@@ -93,8 +93,8 @@ export const FloatingNavMenu: React.FC = () => {
       },
       {
         to: '/leave-planner',
-        label: t('leave_planner', 'İzin Planı'),
-        description: 'Akıllı izin & tatil fırsatları',
+        label: t('leave_planner', 'İzin / Görev'),
+        description: 'Akıllı izin ve uçuş görevi girişi',
         icon: <Palmtree className="w-5 h-5" />,
         iconBg: 'bg-amber-500/10 dark:bg-amber-500/20',
         iconColor: 'text-amber-600 dark:text-amber-400',

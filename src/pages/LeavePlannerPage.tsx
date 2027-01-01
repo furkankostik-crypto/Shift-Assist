@@ -13,6 +13,7 @@ import {
   Trash2,
   Calendar,
   CalendarDays,
+  Plane,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -25,8 +26,12 @@ import { Share2 } from 'lucide-react';
 import {
   getLeavePeriod,
   groupVacationBlocks,
+  groupFlightDutyBlocks,
+  removeFlightDutyBlock,
+  isFlightDutyException,
   LEAVE_PERIODS_INFO,
   type LeavePeriod,
+  type FlightDutyBlock,
 } from '../utils/leavePlanner';
 import { shareLeaveSummaryText } from '../utils/shareSchedule';
 import { LeaveBalancesSummary } from '../components/LeaveBalancesSummary';
@@ -58,6 +63,7 @@ export const LeavePlannerPage: React.FC = () => {
     isLeavePlanningMinimized,
     restoreLeavePlanning,
     closeLeavePlanning,
+    openFlightDutyModal,
   } = useAppStore(
     useShallow((s) => ({
       setSelectedDate: s.setSelectedDate,
@@ -68,6 +74,7 @@ export const LeavePlannerPage: React.FC = () => {
       isLeavePlanningMinimized: s.isLeavePlanningMinimized,
       restoreLeavePlanning: s.restoreLeavePlanning,
       closeLeavePlanning: s.closeLeavePlanning,
+      openFlightDutyModal: s.openFlightDutyModal,
     }))
   );
 
@@ -126,9 +133,40 @@ export const LeavePlannerPage: React.FC = () => {
     });
   }, [savedVacationsInYear]);
 
+  // Saved flight duty blocks for selected year
+  const savedFlightDutyBlocks = useMemo(() => {
+    if (!exceptions) return [];
+    const yStartStr = `${selectedYear}-01-01`;
+    const yEndStr = `${selectedYear}-12-31`;
+    const inYear = exceptions.filter(
+      (ex) => isFlightDutyException(ex) && ex.date >= yStartStr && ex.date <= yEndStr
+    );
+    return groupFlightDutyBlocks(inYear);
+  }, [exceptions, selectedYear]);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  const handleDeleteFlightDutyBlock = async (block: FlightDutyBlock) => {
+    const startDate = parseISO(block.startDate);
+    const endDate = parseISO(block.endDate);
+    const ok = await useAppStore.getState().requestConfirm({
+      title: 'Uçuş Görevini Kaldır',
+      subtitle: `${format(startDate, 'd MMMM', { locale: dateLocale })} – ${format(endDate, 'd MMMM yyyy', { locale: dateLocale })} • ${block.dayCount} gün`,
+      message: 'Bu işlem seçili uçuş görevi günlerini takvimden siler ve normal vardiya düzeninizi geri getirir.',
+      confirmLabel: 'Evet, Kaldır',
+      cancelLabel: 'Vazgeç',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await removeFlightDutyBlock(block.dates);
+      showToast('Kayıtlı uçuş görevi takvimden kaldırıldı.');
+    } catch (err) {
+      console.error(err);
+    }
   };
 
   const handleDeleteSavedGroup = async (group: SavedLeaveGroup) => {
@@ -207,7 +245,7 @@ export const LeavePlannerPage: React.FC = () => {
               </span>
             </h1>
             <p className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400">
-              3 parça senelik izin sistemi (1. Kış • Yaz • 2. Kış)
+              Senelik izin planı ve uçuş görevi girişi
             </p>
           </div>
         </div>
@@ -351,6 +389,93 @@ export const LeavePlannerPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Flight Duty Entry Action Card */}
+      <div className="relative overflow-hidden rounded-2xl bg-card border border-slate-200/80 dark:border-slate-800 p-4 mb-4 shadow-2xs">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 max-w-xl">
+            <div className="w-10 h-10 rounded-2xl bg-sky-500/10 dark:bg-sky-500/20 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0 border border-sky-500/20">
+              <Plane className="w-5 h-5" />
+            </div>
+            <div className="space-y-0.5 min-w-0">
+              <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 leading-snug">
+                Uçuş Görevi Girişi
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                15 gün, 1 ay veya özel tarih aralığı olarak uçuş görevi ekleyin. İzin kotanızdan düşmez.
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={() => openFlightDutyModal()}
+            className="w-full sm:w-auto px-4.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 active:scale-95 text-white font-extrabold text-xs sm:text-sm shadow-xs transition-all flex items-center justify-center space-x-2 shrink-0 cursor-pointer"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <span>Uçuş Görevi Ekle</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Planned Flight Duties Section */}
+      {savedFlightDutyBlocks.length > 0 && (
+        <div className="mb-4 space-y-2.5">
+          <div className="flex items-center space-x-2 px-1">
+            <Plane className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+            <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100">
+              {selectedYear} Yılı Uçuş Görevleriniz
+            </h3>
+            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300">
+              {savedFlightDutyBlocks.reduce((sum, b) => sum + b.dayCount, 0)} Gün
+            </span>
+          </div>
+
+          <div className="bg-card rounded-2xl p-3 sm:p-4 border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-2">
+            {savedFlightDutyBlocks.map((block) => {
+              const sDate = parseISO(block.startDate);
+              const eDate = parseISO(block.endDate);
+              return (
+                <div
+                  key={`${block.startDate}-${block.endDate}-${block.name}`}
+                  className="bg-slate-50 dark:bg-slate-800/60 rounded-xl p-3 border border-slate-200/80 dark:border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center flex-wrap gap-2">
+                      <span className="font-black text-xs sm:text-sm text-slate-900 dark:text-white">
+                        {format(sDate, 'd MMMM', { locale: dateLocale })} –{' '}
+                        {format(eDate, 'd MMMM yyyy', { locale: dateLocale })}
+                      </span>
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300 border border-sky-500/30">
+                        {block.dayCount} Gün
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {block.name}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center space-x-2 self-end sm:self-auto shrink-0">
+                    <button
+                      onClick={() => handleGoToCalendarDate(sDate)}
+                      className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-700/60 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center space-x-1 cursor-pointer transition-all"
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span>İncele</span>
+                    </button>
+                    <button
+                      onClick={() => handleDeleteFlightDutyBlock(block)}
+                      className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900 text-xs font-bold flex items-center space-x-1 transition-all cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Kaldır</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Planned Leaves Section Header */}
       <div className="flex items-center justify-between mb-3 px-1">

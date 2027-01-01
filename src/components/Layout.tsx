@@ -26,6 +26,9 @@ const AuthModal = lazy(() =>
 const LeavePlanningModal = lazy(() =>
   import('./LeavePlanningModal').then((m) => ({ default: m.LeavePlanningModal }))
 );
+const FlightDutyModal = lazy(() =>
+  import('./FlightDutyModal').then((m) => ({ default: m.FlightDutyModal }))
+);
 const VersionUpdateModal = lazy(() =>
   import('./VersionUpdateModal').then((m) => ({ default: m.VersionUpdateModal }))
 );
@@ -62,6 +65,7 @@ const Layout = () => {
   const isSetupModalOpen = useAppStore((state) => state.isSetupModalOpen);
   const isLeavePlanningOpen = useAppStore((state) => state.isLeavePlanningOpen);
   const isLeavePlanningMinimized = useAppStore((state) => state.isLeavePlanningMinimized);
+  const isFlightDutyModalOpen = useAppStore((state) => state.isFlightDutyModalOpen);
   const isUpdateModalOpen = useAppStore((state) => state.isUpdateModalOpen);
   const needsShiftMigration = hasCompletedSetup && shiftSystemVersion < CURRENT_SHIFT_SYSTEM_VERSION;
   const isAuthModalOpen = useAuthStore((state) => state.isAuthModalOpen);
@@ -156,6 +160,10 @@ const Layout = () => {
         appState.setIsSetupModalOpen(false);
         return;
       }
+      if (appState.isFlightDutyModalOpen) {
+        appState.closeFlightDutyModal();
+        return;
+      }
       if (appState.isLeavePlanningOpen && !appState.isLeavePlanningMinimized) {
         appState.closeLeavePlanning();
         return;
@@ -243,6 +251,13 @@ const Layout = () => {
       {isLeavePlanningOpen && !isLeavePlanningMinimized && (
         <Suspense fallback={null}>
           <LeavePlanningModal />
+        </Suspense>
+      )}
+
+      {/* Global Flight Duty Entry Modal */}
+      {isFlightDutyModalOpen && (
+        <Suspense fallback={null}>
+          <FlightDutyModal />
         </Suspense>
       )}
 
