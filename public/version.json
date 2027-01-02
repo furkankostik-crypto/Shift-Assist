@@ -1,13 +1,13 @@
 {
-  "version": "1.4.9",
-  "apkVersion": "1.4.9",
+  "version": "1.5.0",
+  "apkVersion": "1.5.0",
   "apkUrl": "/shift-assist-latest.apk",
-  "buildDate": "2026-10-27",
+  "buildDate": "2027-01-02",
   "minSupportedVersion": "1.0.0",
   "features": [
-    "Mobil veride (4.5G/5G) operatör veya Güvenli İnternet erişim kısıtlaması olsa bile eldeki verilerle %100 çevrimdışı (Offline-First) açılma ve çalışma desteği",
-    "Tüm sayfaların (Takvim, İzin Planlayıcı, Tatiller, Döngüler, Ayarlar) tek pakette önbelleğe alınarak internetsiz ortamda anında açılması",
-    "Firebase yerel önbellek (persistentLocalCache) ve mobil şebeke uyumlu bağlantı (Long Polling) iyileştirmesi",
-    "Özel Günler sayfasından seçilen tatil dönemini takvimde renkli çerçeveyle vurgulama (Holiday Highlight)"
+    "Mobil üst bar, kurulum sihirbazı, resmi tatiller ve izin özeti ekranlarındaki dar ekran çakışma ve kesilme sorunları giderildi",
+    "Uçuş görevi girişi eklendi, sekme adı İzin / Görev olarak güncellendi ve izin çakışma uyarıları geliştirildi",
+    "8 günlük X ekip düzeni ve kurulum sihirbazı iyileştirmeleri eklendi",
+    "Dokunma hedefleri ve takvim okunabilirliği mobil cihazlar için optimize edildi"
   ]
 }

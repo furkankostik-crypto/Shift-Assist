@@ -10,7 +10,7 @@ import {
 
 describe('version utilities', () => {
   it('has valid APP_VERSION and highlights', () => {
-    expect(APP_VERSION).toBe('1.4.9');
+    expect(APP_VERSION).toBe('1.5.0');
     expect(CURRENT_RELEASE_HIGHLIGHTS.length).toBeGreaterThan(0);
   });
 

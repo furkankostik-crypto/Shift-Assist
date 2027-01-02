@@ -2,14 +2,14 @@ import { isAppStandalone, isAppleDevice, isIosSafari } from './pwa';
 import { isNativeApp, isNativeAndroid, REMOTE_WEB_ORIGIN } from './platform';
 
 export const APP_NAME = 'Shift Assist';
-export const APP_VERSION = '1.4.9';
-export const APP_BUILD_DATE = '27.10.2026';
+export const APP_VERSION = '1.5.0';
+export const APP_BUILD_DATE = '02.01.2027';
 
 export const CURRENT_RELEASE_HIGHLIGHTS: string[] = [
-  'Mobil veride (4.5G/5G) operatör veya Güvenli İnternet erişim kısıtlaması olsa bile eldeki verilerle %100 çevrimdışı (Offline-First) açılma ve çalışma desteği.',
-  'Tüm sayfaların (Takvim, İzin Planlayıcı, Tatiller, Döngüler, Ayarlar) tek pakette önbelleğe alınarak internetsiz ortamda anında açılması.',
-  'Firebase yerel önbellek (persistentLocalCache) ve mobil şebeke uyumlu bağlantı (Long Polling) iyileştirmesi.',
-  'Özel Günler sayfasından seçilen tatil dönemini takvimde renkli çerçeveyle vurgulama (Holiday Highlight).',
+  'Mobil üst bar, kurulum sihirbazı, resmi tatiller ve izin özeti ekranlarındaki dar ekran çakışma ve kesilme sorunları giderildi.',
+  'Uçuş görevi girişi eklendi, sekme adı İzin / Görev olarak güncellendi ve izin çakışma uyarıları geliştirildi.',
+  '8 günlük X ekip düzeni ve kurulum sihirbazı iyileştirmeleri eklendi.',
+  'Dokunma hedefleri ve takvim okunabilirliği mobil cihazlar için optimize edildi.',
 ];
 
 export interface VersionInfo {
