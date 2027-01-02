@@ -649,18 +649,18 @@ export const HolidaysPage: React.FC = () => {
 
                 {/* Holiday Title & Meta (Compact 2-Line Hierarchy) */}
                 <div className="min-w-0 flex-1 flex flex-col justify-center gap-0.5">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-black text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 truncate">
-                      {item.name}
-                    </span>
+                  <span className="font-black text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 truncate">
+                    {item.name}
+                  </span>
 
+                  <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[10.5px] sm:text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                     {item.isHalfDay ? (
-                      <span className="text-[9px] font-black px-1.5 py-0.2 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 shrink-0">
+                      <span className="text-[8.5px] font-black px-1.5 py-0.2 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 shrink-0">
                         Yarım Gün
                       </span>
                     ) : item.isOfficial ? (
                       <span
-                        className={`text-[9px] font-black px-1.5 py-0.2 rounded-md border shrink-0 ${
+                        className={`text-[8.5px] font-black px-1.5 py-0.2 rounded-md border shrink-0 ${
                           isReligious
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
                             : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30'
@@ -669,16 +669,12 @@ export const HolidaysPage: React.FC = () => {
                         Resmi Tatil
                       </span>
                     ) : (
-                      <span className="text-[9px] font-black px-1.5 py-0.2 rounded-md bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30 shrink-0 flex items-center gap-0.5">
+                      <span className="text-[8.5px] font-black px-1.5 py-0.2 rounded-md bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30 shrink-0 flex items-center gap-0.5">
                         <Sparkles className="w-2.5 h-2.5" />
                         <span>Özel Gün</span>
                       </span>
                     )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                    <span>{fullDateLabel}</span>
-                    <span className="text-slate-300 dark:text-slate-600">•</span>
+                    <span className="whitespace-nowrap">{fullDateLabel}</span>
                     {isTodayItem ? (
                       <span className="text-emerald-600 dark:text-emerald-400 font-black flex items-center gap-1 shrink-0">
                         <span className="w-2 h-2 rounded-full bg-emerald-500 ring-[3px] ring-emerald-500/25" />
@@ -686,11 +682,11 @@ export const HolidaysPage: React.FC = () => {
                       </span>
                     ) : diffDays > 0 ? (
                       <span className="text-primary-600 dark:text-primary-400 font-bold shrink-0">
-                        {diffDays} gün kaldı
+                        • {diffDays} gün
                       </span>
                     ) : (
                       <span className="text-slate-400 dark:text-slate-500 font-medium shrink-0">
-                        Geçti
+                        • Geçti
                       </span>
                     )}
                   </div>

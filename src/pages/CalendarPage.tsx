@@ -3478,13 +3478,13 @@ export const CalendarPage = () => {
       )}
 
       {/* Calendar Header with Navigation Controls (Left) & Action Group (Right) */}
-      <div className="flex justify-between items-center mb-2 px-2 sm:px-3 shrink-0 gap-1">
+      <div className="flex justify-between items-center mb-2 px-1.5 sm:px-3 shrink-0 gap-1">
         {/* Left Side: Month / Year Navigation */}
-        <div className="flex items-center space-x-0.5 sm:space-x-1 min-w-0">
+        <div className="flex items-center space-x-0.5 sm:space-x-1 min-w-0 flex-1">
           <button
             onClick={goToPreviousMonth}
             disabled={currentMonthIndex <= 0}
-            className="w-11 h-11 flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-card/80 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-card/80 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
             aria-label="Önceki Ay"
             title="Önceki Ay"
           >
@@ -3497,23 +3497,23 @@ export const CalendarPage = () => {
               setPickerYear(currentVisibleMonth.getFullYear());
               setIsMonthPickerOpen(true);
             }}
-            className="flex items-baseline space-x-1 px-1.5 sm:px-2 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer group select-none text-left touch-manipulation shrink-0"
+            className="flex items-baseline space-x-0.5 sm:space-x-1 px-0.5 sm:px-2 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer group select-none text-left touch-manipulation min-w-0"
             title="Hızlı Ay ve Yıl Seç"
             aria-label="Hızlı Ay ve Yıl Seç"
           >
-            <h2 className="text-[19px] sm:text-2xl font-black capitalize tracking-tight text-slate-900 dark:text-slate-100 group-hover:text-primary-600 dark:group-hover:text-primary-400">
+            <h2 className="text-[15px] sm:text-2xl font-black capitalize tracking-tight text-slate-900 dark:text-slate-100 group-hover:text-primary-600 dark:group-hover:text-primary-400 truncate">
               {monthName}
             </h2>
-            <span className="text-[13px] sm:text-base font-bold text-slate-400 dark:text-slate-500 group-hover:text-primary-500 shrink-0">
+            <span className="text-[10.5px] sm:text-base font-bold text-slate-400 dark:text-slate-500 group-hover:text-primary-500 shrink-0">
               {yearNumber}
             </span>
-            <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 group-hover:text-primary-500 transition-transform opacity-70 shrink-0" />
+            <ChevronDown className="hidden min-[390px]:block w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 group-hover:text-primary-500 transition-transform opacity-70 shrink-0" />
           </button>
 
           <button
             onClick={goToNextMonth}
             disabled={currentMonthIndex >= months.length - 1}
-            className="w-11 h-11 flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-card/80 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center rounded-xl border border-slate-200/70 dark:border-slate-800/80 bg-card/80 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-20 cursor-pointer touch-manipulation active:scale-90 transition-all shrink-0"
             aria-label="Sonraki Ay"
             title="Sonraki Ay"
           >
@@ -3537,13 +3537,13 @@ export const CalendarPage = () => {
           {currentPattern ? (
             <button
               onClick={() => setIsTeamSelectorOpen(true)}
-              className="min-h-[44px] text-xs font-black px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-primary-50 dark:bg-slate-800 dark:hover:bg-primary-950/40 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 border border-slate-200/80 dark:border-slate-700/80 hover:border-primary-300 dark:hover:border-primary-700 transition-all flex items-center space-x-1 sm:space-x-1.5 shadow-2xs shrink-0 cursor-pointer active:scale-95 touch-manipulation"
+              className="min-h-[36px] sm:min-h-[40px] text-[11px] sm:text-xs font-black px-1.5 sm:px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-primary-50 dark:bg-slate-800 dark:hover:bg-primary-950/40 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 border border-slate-200/80 dark:border-slate-700/80 hover:border-primary-300 dark:hover:border-primary-700 transition-all flex items-center space-x-1 sm:space-x-1.5 shadow-2xs shrink-0 cursor-pointer active:scale-95 touch-manipulation"
               title="Aktif Ekip / Düzen Değiştir"
               aria-label="Aktif Ekip / Düzen Değiştir"
             >
               <Users className="w-3.5 h-3.5 text-primary-500 shrink-0" />
-              <span className="w-2 h-2 rounded-full bg-emerald-500 ring-[3px] ring-emerald-500/25 shrink-0" />
-              <span className="max-w-[54px] sm:max-w-[120px] truncate">
+              <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-500 ring-2 sm:ring-[3px] ring-emerald-500/25 shrink-0" />
+              <span className="max-w-[44px] sm:max-w-[120px] truncate">
                 {currentPattern.name
                   .replace(/\s*\(HAT\)/gi, '')
                   .replace(/\s*ekibi/gi, '')
@@ -3555,7 +3555,7 @@ export const CalendarPage = () => {
           ) : (
             <button
               onClick={() => setIsTeamSelectorOpen(true)}
-              className="min-h-[44px] text-xs font-black px-2.5 py-1.5 rounded-xl bg-primary-600 hover:bg-primary-500 text-white border border-primary-500 shadow-sm shadow-primary-600/25 transition-all flex items-center space-x-1 shrink-0 cursor-pointer active:scale-95 touch-manipulation"
+              className="min-h-[36px] sm:min-h-[40px] text-[11px] sm:text-xs font-black px-2 sm:px-2.5 py-1 rounded-xl bg-primary-600 hover:bg-primary-500 text-white border border-primary-500 shadow-sm shadow-primary-600/25 transition-all flex items-center space-x-1 shrink-0 cursor-pointer active:scale-95 touch-manipulation"
               title="Ekip / Düzen Seç"
               aria-label="Ekip / Düzen Seç"
             >
@@ -3570,7 +3570,7 @@ export const CalendarPage = () => {
             onClick={handleShareMonthSchedule}
             title="Aylık Vardiya Kartını Paylaş"
             aria-label="Aylık Vardiya Kartını Paylaş"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center p-1.5 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-600 text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-400 shadow-xs transition-all active:scale-95 cursor-pointer touch-manipulation shrink-0"
+            className="min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center p-1.5 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-600 text-slate-700 dark:text-slate-200 hover:text-emerald-600 dark:hover:text-emerald-400 shadow-xs transition-all active:scale-95 cursor-pointer touch-manipulation shrink-0"
           >
             <Share2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           </button>
@@ -3579,7 +3579,7 @@ export const CalendarPage = () => {
           <button
             onClick={() => setIsThemeModalOpen(true)}
             title={t('calendar_view_options', 'Görünüm Seçenekleri')}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 hover:border-primary-400 dark:hover:border-primary-600 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 shadow-xs transition-all active:scale-95 text-xs font-extrabold group cursor-pointer touch-manipulation shrink-0"
+            className="min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center space-x-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-xl bg-card border border-slate-200/80 dark:border-slate-800 hover:border-primary-400 dark:hover:border-primary-600 text-slate-700 dark:text-slate-200 hover:text-primary-600 dark:hover:text-primary-400 shadow-xs transition-all active:scale-95 text-xs font-extrabold group cursor-pointer touch-manipulation shrink-0"
           >
             <Palette className="w-4 h-4 text-primary-500 group-hover:rotate-12 transition-transform shrink-0" />
             <span className="hidden sm:inline">{t('calendar_view_button', 'Görünüm')}</span>

@@ -240,7 +240,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                   {currentStep === 5 && t('onboarding_step_finish', 'Tamam')}
                 </span>
               </h2>
-              <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
+              <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
                 {currentStep === 1 && t('onboarding_step_team_desc', 'Çalıştığınız ana grup ve alt ekibi seçin.')}
                 {currentStep === 2 && t('onboarding_step_theme_desc', 'Gözlerinize en uygun arayüz modunu belirleyin.')}
                 {currentStep === 3 && t('onboarding_step_calendar_desc', 'Takvim düzeninizi ve hücre biçimini kişiselleştirin.')}
@@ -296,25 +296,21 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                           key={group.id}
                           type="button"
                           onClick={() => handleSelectTeam(group.id, selectedSubteam)}
-                          className={`relative p-2 rounded-2xl border-2 text-center transition-all cursor-pointer flex flex-col items-center justify-between h-18 sm:h-20 select-none touch-manipulation ${
+                          className={`relative p-1.5 sm:p-2 rounded-2xl border-2 text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-1 min-h-[68px] sm:min-h-[80px] select-none touch-manipulation ${
                             isSelected
                               ? 'border-primary-500 bg-primary-50/80 dark:bg-primary-950/50 shadow-sm shadow-primary-500/15 ring-2 ring-primary-400/30 scale-[1.02]'
                               : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-card'
                           }`}
                         >
-                          <div className="w-full flex items-center justify-between">
-                            <span className={`text-[9px] font-black px-1.5 py-0.2 rounded-full ${group.badgeBg}`}>
-                              {group.tag}
-                            </span>
-                            {isSelected && (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-primary-600 dark:text-primary-400" />
-                            )}
-                          </div>
-                          <div>
-                            <span className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 block">
-                              {group.label}
-                            </span>
-                          </div>
+                          {isSelected && (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-primary-600 dark:text-primary-400 absolute top-1 right-1" />
+                          )}
+                          <span className={`text-[8.5px] sm:text-[9px] font-black px-1.5 py-0.5 rounded-full whitespace-nowrap leading-none ${group.badgeBg}`}>
+                            {group.tag}
+                          </span>
+                          <span className="text-[13px] sm:text-base font-black text-slate-900 dark:text-slate-100 leading-tight whitespace-nowrap">
+                            {group.label}
+                          </span>
                         </button>
                       );
                     })}
@@ -365,12 +361,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                 {/* Live mini preview of chosen team cycle */}
                 {currentSelectedPattern && (
                   <div className="bg-slate-50/80 dark:bg-slate-900/60 rounded-2xl p-2.5 border border-slate-200/80 dark:border-slate-800 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs px-0.5">
-                      <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200 text-[11px]">
-                        <Users className="w-3.5 h-3.5 text-primary-500" />
-                        <span>{currentSelectedTeamCode} Ekibi ({currentSelectedPattern.cycleLength} Günlük Döngü)</span>
+                    <div className="flex items-center justify-between gap-2 text-xs px-0.5">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200 text-[11px] min-w-0">
+                        <Users className="w-3.5 h-3.5 text-primary-500 shrink-0" />
+                        <span className="truncate">{currentSelectedTeamCode} Ekibi ({currentSelectedPattern.cycleLength} Günlük Döngü)</span>
                       </div>
-                      <span className="text-[9px] bg-primary-100 dark:bg-primary-950 text-primary-700 dark:text-primary-300 font-bold px-2 py-0.5 rounded-full">
+                      <span className="text-[9px] bg-primary-100 dark:bg-primary-950 text-primary-700 dark:text-primary-300 font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">
                         {isApplyingTeam ? 'Uygulanıyor...' : 'Takvimde Aktif'}
                       </span>
                     </div>
@@ -380,12 +376,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({ onComplete }
                       {currentSelectedPattern.days.slice(0, 8).map((day, idx) => (
                         <div
                           key={day.id || idx}
-                          className="rounded-lg p-0.5 text-center select-none text-white flex flex-col justify-between aspect-square"
+                          className="rounded-lg py-1 px-0 text-center select-none text-white flex flex-col justify-between min-h-[38px] sm:aspect-square"
                           style={{ backgroundColor: day.color }}
                           title={`${idx + 1}. Gün: ${day.name} (${day.startTime || 'Off'})`}
                         >
                           <span className="text-[7px] font-bold opacity-80 leading-none">{idx + 1}</span>
-                          <span className="text-[8px] font-black leading-tight truncate px-0.5">
+                          <span className="text-[7px] sm:text-[8px] font-black leading-tight whitespace-nowrap">
                             {day.name}
                           </span>
                           <span className="text-[6px] font-mono opacity-85 truncate leading-none">

@@ -49,29 +49,33 @@ export function LeaveBalancesSummary({
       {/* Balances */}
       <div className="grid grid-cols-2 gap-2 flex-1 min-w-0">
         {/* Mazeret */}
-        <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 min-w-0 pr-1 border-r border-slate-200 dark:border-slate-700/60">
-          <div className="w-5 h-5 rounded-md bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
-            <CalendarCheck className="w-3 h-3" />
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center gap-x-1 gap-y-0.5 min-w-0 pr-1 border-r border-slate-200 dark:border-slate-700/60">
+          <div className="flex items-center gap-1">
+            <div className="w-5 h-5 rounded-md bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
+              <CalendarCheck className="w-3 h-3" />
+            </div>
+            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Mazeret</span>
           </div>
-          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Mazeret:</span>
-          <div className="flex items-baseline gap-0.5">
+          <div className="flex items-baseline gap-1 pl-6 sm:pl-0">
             <span className="text-xs font-black text-slate-900 dark:text-slate-100 leading-none">{balances.remainingExcuse}</span>
             <span className="text-[10px] font-semibold text-slate-400 leading-none">/7 Hak</span>
+            <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">({balances.usedExcuse} kul.)</span>
           </div>
-          <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">({balances.usedExcuse} kul.)</span>
         </div>
 
         {/* Senelik */}
-        <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 min-w-0">
-          <div className="w-5 h-5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-            <Palmtree className="w-3 h-3" />
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center gap-x-1 gap-y-0.5 min-w-0">
+          <div className="flex items-center gap-1">
+            <div className="w-5 h-5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <Palmtree className="w-3 h-3" />
+            </div>
+            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Senelik</span>
           </div>
-          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Senelik:</span>
-          <div className="flex items-baseline gap-0.5">
+          <div className="flex items-baseline gap-1 pl-6 sm:pl-0">
             <span className="text-xs font-black text-slate-900 dark:text-slate-100 leading-none">{balances.remainingVacation}</span>
             <span className="text-[10px] font-semibold text-slate-400 leading-none">/{annualLeaveEntitlement} Gün</span>
+            <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">({balances.usedVacation} kul.)</span>
           </div>
-          <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">({balances.usedVacation} kul.)</span>
         </div>
       </div>
 
